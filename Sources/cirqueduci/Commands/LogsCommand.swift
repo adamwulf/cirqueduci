@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct LogsCommand: AsyncParsableCommand {
+struct LogsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "logs",
         abstract: "Download and print a build job's step output (logs)."

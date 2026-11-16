@@ -106,4 +106,26 @@ extension CircleCIClient {
         }
         return ArtifactDownloadResult(downloaded: downloaded, skipped: skipped)
     }
+
+    /// Fetches the bytes of the one artifact whose `path` is exactly `path`,
+    /// without writing anything to disk. Throws `.artifactNotFound` when no
+    /// artifact has that path, and `.multipleArtifacts` when several do (the
+    /// same path on several nodes).
+    public func artifactData(projectSlug: String,
+                             jobNumber: Int,
+                             path: String,
+                             limit: Int = .max) async throws -> Data {
+        let matches = try await self.artifacts(projectSlug: projectSlug, jobNumber: jobNumber, limit: limit)
+            .filter { $0.path == path }
+        guard let artifact = matches.first else {
+            throw CircleCIError.artifactNotFound(path: path)
+        }
+        guard matches.count == 1 else {
+            throw CircleCIError.multipleArtifacts(path: path, count: matches.count)
+        }
+        guard let url = URL(string: artifact.url) else {
+            throw CircleCIError.invalidArtifactURL(path: path)
+        }
+        return try await downloadData(from: url)
+    }
 }

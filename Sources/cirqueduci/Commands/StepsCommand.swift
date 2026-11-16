@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct StepsCommand: AsyncParsableCommand {
+struct StepsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "steps",
         abstract: "List the steps within a build job."

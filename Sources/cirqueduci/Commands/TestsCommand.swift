@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct TestsCommand: AsyncParsableCommand {
+struct TestsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "tests",
         abstract: "List a build job's test metadata."

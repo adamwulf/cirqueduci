@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct WatchCommand: AsyncParsableCommand {
+struct WatchCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "watch",
         abstract: "Watch a single build job until it finishes, printing status each poll and surfacing its artifacts at the end."
@@ -103,12 +103,21 @@ struct WatchCommand: AsyncParsableCommand {
             case .json, .id:
                 let note = artifacts.isEmpty
                     ? "No artifacts for job \(locator.jobNumber)."
-                    : "\(artifacts.count) artifact(s) — download them with: cirqueduci artifacts \(locator.jobNumber) --project \(locator.project) --download <dir>"
+                    : "\(artifacts.count) artifact(s) — \(downloadHint)"
                 FileHandle.standardError.write(Data((note + "\n").utf8))
             }
         } catch {
             FileHandle.standardError.write(Data("warning: could not list artifacts: \(error)\n".utf8))
         }
+    }
+
+    /// How to fetch the artifacts. Under `cirqueduci ro`, it names the read-only
+    /// form, which writes one artifact to stdout instead of files to a directory.
+    private var downloadHint: String {
+        if CircleCIAPI.shared.readOnly {
+            return "download one with: cirqueduci ro artifacts \(locator.jobNumber) --project \(locator.project) --download <artifact-path> > <file>"
+        }
+        return "download them with: cirqueduci artifacts \(locator.jobNumber) --project \(locator.project) --download <dir>"
     }
 
     /// A compact one-line progress marker, e.g.

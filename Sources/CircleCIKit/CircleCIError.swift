@@ -19,6 +19,10 @@ public enum CircleCIError: Error, LocalizedError {
     case decodeError(_ error: Error, context: String? = nil)
     case encodeError(_ error: Error)
     case rateLimitExceeded(retryAfter: TimeInterval)
+    case readOnlyViolation(method: String, url: URL)
+    case artifactNotFound(path: String)
+    case multipleArtifacts(path: String, count: Int)
+    case invalidArtifactURL(path: String)
 
     public var errorDescription: String? {
         switch self {
@@ -48,6 +52,14 @@ public enum CircleCIError: Error, LocalizedError {
             return "encode error: \(error.localizedDescription)"
         case .rateLimitExceeded(let retryAfter):
             return "Rate limit exceeded. Retry after \(retryAfter) seconds"
+        case .readOnlyViolation(let method, let url):
+            return "read-only mode: refused to send \(method) \(url.absoluteString) (only GET requests are allowed under `cirqueduci ro`)"
+        case .artifactNotFound(let path):
+            return "no artifact has the path \"\(path)\" (list the job's artifacts to see their exact paths)"
+        case .multipleArtifacts(let path, let count):
+            return "\(count) artifacts have the path \"\(path)\", one per node, so one cannot be chosen"
+        case .invalidArtifactURL(let path):
+            return "the URL of the artifact \"\(path)\" is not valid"
         }
     }
 

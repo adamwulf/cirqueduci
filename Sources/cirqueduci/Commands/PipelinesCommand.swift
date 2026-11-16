@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct PipelinesCommand: AsyncParsableCommand {
+struct PipelinesCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "pipelines",
         abstract: "List pipelines for a project or org, or show a single pipeline by id."

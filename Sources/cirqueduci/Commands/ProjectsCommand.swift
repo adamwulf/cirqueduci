@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct ProjectsCommand: AsyncParsableCommand {
+struct ProjectsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "projects",
         abstract: "List followed projects, or show one project by slug."

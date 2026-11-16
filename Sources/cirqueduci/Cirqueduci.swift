@@ -20,23 +20,19 @@ struct Cirqueduci: AsyncParsableCommand {
         commandName: "cirqueduci",
         abstract: "A CLI for the CircleCI v2 API — view, trigger, approve, watch pipelines and pull logs/artifacts.",
         version: "0.1.0",
-        subcommands: [
-            MeCommand.self,
-            ProjectsCommand.self,
-            PipelinesCommand.self,
-            RecentCommand.self,
-            WorkflowsCommand.self,
-            JobsCommand.self,
-            JobCommand.self,
-            StepsCommand.self,
-            LogsCommand.self,
+        // Every shared read-only command is here and under `cirqueduci ro`. A
+        // write command goes only here, after them, never in
+        // `ReadOnly.commands`. `artifacts` is a write command (--download
+        // writes files); `cirqueduci ro artifacts` is `ReadOnlyArtifactsCommand`.
+        // `ro` stays last: a static lookup by type (such as `helpMessage(for:)`)
+        // finds a shared command at its first parent, which should be the top level.
+        subcommands: ReadOnly.sharedCommands.map { $0 as any ParsableCommand.Type } + [
             ArtifactsCommand.self,
-            TestsCommand.self,
             TriggerCommand.self,
             ApproveCommand.self,
             CancelCommand.self,
             RerunCommand.self,
-            WatchCommand.self
+            ReadOnly.self
         ]
     )
 
@@ -44,6 +40,9 @@ struct Cirqueduci: AsyncParsableCommand {
         // Resolve the token once: the process environment first, then a `.env`
         // file discovered by walking up from the current directory (like hunch).
         CircleCIAPI.shared.token = TokenResolver.resolve()
+        // Under `cirqueduci ro`, refuse any request that is not a GET, as a
+        // backstop in case a write command is ever listed as read-only.
+        CircleCIAPI.shared.readOnly = ReadOnly.isInvoked(by: CommandLine.arguments)
 
         do {
             var command = try parseAsRoot()

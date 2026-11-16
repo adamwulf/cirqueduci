@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct MeCommand: AsyncParsableCommand {
+struct MeCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "me",
         abstract: "Show the authenticated CircleCI user (and optionally their orgs)."
