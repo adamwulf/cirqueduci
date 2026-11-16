@@ -20,7 +20,7 @@ description: "Drive CircleCI from the terminal with the cirqueduci CLI: find pip
 
 - Put `ro` before every command, including commands that help text or hints name without it.
 - For help, run `cirqueduci ro <command> --help`, not `cirqueduci help ...`.
-- `cirqueduci ro artifacts <job-number> --project gh/<org>/<repo> --download <artifact-path>` writes that one artifact's bytes to stdout. Use the exact path from the listing, and redirect stdout to a file: `> app.zip`.
+- `cirqueduci ro artifacts <job-number> --project gh/<org>/<repo> --download <artifact-path>` writes that one artifact's bytes to stdout. Use the exact path from the listing in single quotes (paths often start with `~`), and redirect stdout to a file: `--download '~/build/app.zip' > app.zip`.
 
 ## Get notified when a job finishes
 

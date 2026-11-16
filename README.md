@@ -117,11 +117,12 @@ or change CI work, allow it `Bash(cirqueduci ro:*)` and nothing else. Run
 
 Under `ro`, `artifacts --download` takes one artifact path, exactly as the
 listing shows it, and writes that artifact's bytes to stdout instead of saving
-files. stdout must not be a terminal, so redirect it:
+files. stdout must not be a terminal, so redirect it. Artifact paths often start
+with `~`, so quote the path to keep the shell from expanding it:
 
 ```bash
-cirqueduci ro artifacts 40796 --project gh/museapphq/Muse                                    # list the paths
-cirqueduci ro artifacts 40796 --project gh/museapphq/Muse --download build/app.zip > app.zip
+cirqueduci ro artifacts 40796 --project gh/museapphq/Muse                                          # list the paths
+cirqueduci ro artifacts 40796 --project gh/museapphq/Muse --download '~/build/app.zip' > app.zip
 ```
 
 ### End-to-end (agent) flow
