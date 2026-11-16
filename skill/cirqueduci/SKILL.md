@@ -14,6 +14,14 @@ description: "Drive CircleCI from the terminal with the cirqueduci CLI: find pip
 - For a failure, run `steps` to find the failed step, then `logs --step "<name>"` to read only that step.
 - Download a job's build artifacts with `artifacts <job-number> --project gh/<org>/<repo> --download <dir>`.
 
+## Read-only mode
+
+`cirqueduci ro <command>` runs only the commands that change nothing on CircleCI (no trigger, approve, cancel, or rerun). If you may run only `cirqueduci ro ...`:
+
+- Put `ro` before every command, including commands that help text or hints name without it.
+- For help, run `cirqueduci ro <command> --help`, not `cirqueduci help ...`.
+- `cirqueduci ro artifacts <job-number> --project gh/<org>/<repo> --download <artifact-path>` writes that one artifact's bytes to stdout. Use the exact path from the listing in single quotes (paths often start with `~`), and redirect stdout to a file: `--download '~/build/app.zip' > app.zip`.
+
 ## Get notified when a job finishes
 
 Run `watch` in the background, then wait for the notification that it exited. Do not poll or sleep. In Claude Code, use the Bash tool with `run_in_background: true`.

@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct RecentCommand: AsyncParsableCommand {
+struct RecentCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "recent",
         abstract: "Show pipelines with activity in a recent window, each with a rollup of its workflow statuses."

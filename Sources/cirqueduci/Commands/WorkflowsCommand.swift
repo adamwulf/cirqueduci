@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct WorkflowsCommand: AsyncParsableCommand {
+struct WorkflowsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "workflows",
         abstract: "List workflows for a pipeline, or show a single workflow by id."

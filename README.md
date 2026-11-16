@@ -106,6 +106,25 @@ cirqueduci watch 40796 --project gh/museapphq/Muse
 # Exit codes: 0 = success (not_run/retried also pass), 1 = failed, 2 = timed out. Default interval 60s.
 ```
 
+### Read-only mode
+
+`cirqueduci ro <command>` runs only the commands that change nothing on
+CircleCI and write no local file. `trigger`, `approve`, `cancel`, and `rerun`
+are not available there, and under `ro` cirqueduci refuses to send any request
+other than a GET. To let an agent read CI state and watch jobs but never start
+or change CI work, allow it `Bash(cirqueduci ro:*)` and nothing else. Run
+`cirqueduci ro --help` for the list.
+
+Under `ro`, `artifacts --download` takes one artifact path, exactly as the
+listing shows it, and writes that artifact's bytes to stdout instead of saving
+files. stdout must not be a terminal, so redirect it. Artifact paths often start
+with `~`, so quote the path to keep the shell from expanding it:
+
+```bash
+cirqueduci ro artifacts 40796 --project gh/museapphq/Muse                                          # list the paths
+cirqueduci ro artifacts 40796 --project gh/museapphq/Muse --download '~/build/app.zip' > app.zip
+```
+
 ### End-to-end (agent) flow
 
 ```bash

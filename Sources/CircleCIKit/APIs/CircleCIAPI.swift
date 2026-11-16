@@ -21,6 +21,12 @@ public final class CircleCIAPI {
     public static var logHandler: ((_ level: String, _ message: String, _ context: [String: Any]?) -> Void)?
 
     public var token: String?
+
+    /// When true, every request other than a GET fails with
+    /// `.readOnlyViolation` before it reaches the transport. The CLI turns
+    /// this on under `cirqueduci ro`.
+    public var readOnly: Bool
+
     private let transport: HTTPTransport
 
     private let baseV2: String
@@ -32,12 +38,14 @@ public final class CircleCIAPI {
 
     public init(transport: HTTPTransport = URLSessionTransport(),
                 token: String? = TokenResolver.fromEnvironment(),
+                readOnly: Bool = false,
                 baseV2: String = "https://circleci.com/api/v2",
                 baseV11: String = "https://circleci.com/api/v1.1",
                 minRetryDelay: TimeInterval = 1.0,
                 maxRetryDelay: TimeInterval = 60.0) {
         self.transport = transport
         self.token = token
+        self.readOnly = readOnly
         self.baseV2 = baseV2
         self.baseV11 = baseV11
         self.minRetryDelay = minRetryDelay
@@ -70,6 +78,9 @@ public final class CircleCIAPI {
     // MARK: - Request core
 
     /// Issues a request (with retry/backoff) and returns the raw response.
+    /// In read-only mode, a request other than a GET short-circuits to
+    /// `.readOnlyViolation` before any network. This is the only function that
+    /// calls the transport, so no request can skip that check.
     /// A missing token short-circuits to `.missingToken` before any network,
     /// unless `authenticated` is false (used for pre-signed downloads).
     func send(method: String = "GET",
@@ -77,6 +88,10 @@ public final class CircleCIAPI {
               body: Data? = nil,
               authenticated: Bool = true,
               retryCount: Int = 0) async -> Result<HTTPResponse, CircleCIError> {
+        if readOnly && method.uppercased() != "GET" {
+            return .failure(.readOnlyViolation(method: method, url: url))
+        }
+
         var headers: [String: String] = [
             "Accept": "application/json"
         ]

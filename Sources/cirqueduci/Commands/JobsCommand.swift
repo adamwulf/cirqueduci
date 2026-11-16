@@ -7,7 +7,7 @@ import Foundation
 import ArgumentParser
 import CircleCIKit
 
-struct JobsCommand: AsyncParsableCommand {
+struct JobsCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "jobs",
         abstract: "List the jobs in a workflow (build jobs and approval gates)."
