@@ -87,6 +87,46 @@ and take the transport, so tests inject canned JSON.
   the `Circle-Token` header.
 - Keep the executable thin. Add new behavior to `CircleCIKit` and call it from a
   command.
+- When you add a command, decide whether it is read-only or a write command
+  (see below). A read-only one gets `ReadOnlyCommand` and a line in
+  `ReadOnly.sharedCommands`.
+
+## Read-only and write commands
+
+`cirqueduci ro <command>` holds only the read-only commands, so Adam can allow
+an agent `Bash(cirqueduci ro:*)` and nothing else.
+`Sources/cirqueduci/Commands/ReadOnlyCommand.swift` defines it.
+
+- A **read-only** command changes nothing on CircleCI (it sends only GET
+  requests) **and** writes no local file. Declare it
+  `struct X: ReadOnlyCommand` and add it to `ReadOnly.sharedCommands`. It then
+  appears both as `cirqueduci x` and `cirqueduci ro x`, as the same type.
+- A **write** command (`trigger`, `approve`, `cancel`, `rerun`) is declared
+  `struct X: AsyncParsableCommand` and added only to
+  `Cirqueduci.configuration.subcommands`, after the shared commands. Never mark
+  it `ReadOnlyCommand`. The ro arrays are typed `[any ReadOnlyCommand.Type]`, so
+  the compiler keeps write commands out of `ro`.
+- A **command whose only write is an option that saves files** gets two types
+  with the same `commandName`. `artifacts` is one: its `--download <dir>` writes
+  files. The full form (`ArtifactsCommand`) goes only at the top level. The ro
+  form (`ReadOnlyArtifactsCommand`) goes in `ReadOnly.commands`, not
+  `sharedCommands`, and its `--download` takes one exact artifact path and
+  writes the bytes to stdout. Under `ro`, any file write is the caller's shell
+  redirect, inside the agent's sandbox. Both share one `@OptionGroup`
+  (`ArtifactsOptions`) and its listing, so they cannot drift.
+- `ro` stays the last root subcommand. A static lookup by type (such as
+  `helpMessage(for:)`) finds a shared command at its first parent, which must be
+  the top level.
+- Backstop: `Cirqueduci.main` sets `CircleCIAPI.shared.readOnly` when
+  `ReadOnly.isInvoked(by:)` sees `ro` as the first argument. `CircleCIAPI.send`,
+  the only function that calls the transport, then refuses every request other
+  than a GET with `.readOnlyViolation`, before any network.
+
+`ReadOnlyCommandTests` pins the exact ro list and every ro command's USAGE line.
+It checks that every top-level read-only command is under `ro` as the same type,
+and that write commands fail to parse under `ro`. A new option on a shared
+command changes its pinned USAGE line, which forces a decision on whether `ro`
+may have it. `ReadOnlyTests` checks the GET-only guard.
 
 ## More detail
 
