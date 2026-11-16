@@ -107,6 +107,19 @@ final class ReadOnlyTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 1, "only the listing; no download")
     }
 
+    func testArtifactNotFoundExplainsAnExpandedTilde() {
+        // Unquoted, `--download ~/build/app.zip` reaches cirqueduci as an absolute path.
+        XCTAssertEqual(CircleCIError.unexpandedHomePath("/Users/me/build/app.zip", home: "/Users/me"), "~/build/app.zip")
+        XCTAssertEqual(CircleCIError.unexpandedHomePath("/Users/me/build/app.zip", home: "/Users/me/"), "~/build/app.zip")
+        XCTAssertNil(CircleCIError.unexpandedHomePath("~/build/app.zip", home: "/Users/me"))
+        XCTAssertNil(CircleCIError.unexpandedHomePath("/Users/meme/app.zip", home: "/Users/me"))
+
+        let expanded = CircleCIError.artifactNotFound(path: NSHomeDirectory() + "/build/app.zip").localizedDescription
+        XCTAssertTrue(expanded.contains("quote the path, for example '~/build/app.zip'"), expanded)
+        let plain = CircleCIError.artifactNotFound(path: "build/app.zip").localizedDescription
+        XCTAssertFalse(plain.contains("quote"), plain)
+    }
+
     func testArtifactDataRefusesAPathThatSeveralNodesShare() async {
         let twoNodes = """
         { "items": [

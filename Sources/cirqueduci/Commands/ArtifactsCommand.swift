@@ -99,13 +99,20 @@ struct ReadOnlyArtifactsCommand: ReadOnlyCommand {
             return
         }
         // Before any network, so binary data never lands in a terminal.
-        if isatty(STDOUT_FILENO) == 1 {
-            throw ValidationError("stdout is a terminal. Redirect it to a file, for example: > \((path as NSString).lastPathComponent)")
-        }
+        try Self.refuseTerminal(isatty(STDOUT_FILENO) == 1, path: path)
         let data = try await CircleCIClient.shared.artifactData(projectSlug: options.locator.project,
                                                                 jobNumber: options.locator.jobNumber,
                                                                 path: path)
         FileHandle.standardOutput.write(data)
+    }
+
+    /// Throws when stdout is a terminal. A plain error rather than a
+    /// `ValidationError`, so ArgumentParser does not print the root usage,
+    /// which names commands outside `ro`.
+    static func refuseTerminal(_ stdoutIsTerminal: Bool, path: String) throws {
+        if stdoutIsTerminal {
+            throw CircleCIError.stdoutIsTerminal(suggestedFileName: (path as NSString).lastPathComponent)
+        }
     }
 }
 

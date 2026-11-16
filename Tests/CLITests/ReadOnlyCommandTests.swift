@@ -174,6 +174,27 @@ final class ReadOnlyCommandTests: XCTestCase {
         XCTAssertThrowsError(try Cirqueduci.parseAsRoot(["ro"] + arguments))
     }
 
+    func testRoArtifactsDownloadRefusesATerminal() throws {
+        XCTAssertNoThrow(try ReadOnlyArtifactsCommand.refuseTerminal(false, path: "~/build/app.zip"))
+        XCTAssertThrowsError(try ReadOnlyArtifactsCommand.refuseTerminal(true, path: "~/build/app.zip")) { error in
+            guard case CircleCIError.stdoutIsTerminal(let name) = error else {
+                return XCTFail("expected .stdoutIsTerminal, got \(error)")
+            }
+            XCTAssertEqual(name, "app.zip")
+            // Not a ValidationError, so ArgumentParser prints no root usage.
+            XCTAssertFalse(error is ValidationError)
+        }
+    }
+
+    // MARK: - watch hint
+
+    func testWatchHintNamesTheFormThatCanRun() {
+        XCTAssertEqual(WatchCommand.downloadHint(jobNumber: 97336, project: "gh/museapphq/Muse", readOnly: false),
+                       "download them with: cirqueduci artifacts 97336 --project gh/museapphq/Muse --download <dir>")
+        XCTAssertEqual(WatchCommand.downloadHint(jobNumber: 97336, project: "gh/museapphq/Muse", readOnly: true),
+                       "download one with: cirqueduci ro artifacts 97336 --project gh/museapphq/Muse --download '<artifact-path>' > <file>")
+    }
+
     // MARK: - isInvoked
 
     func testIsInvokedOnlyWhenRoIsTheFirstArgument() {

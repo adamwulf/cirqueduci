@@ -103,7 +103,9 @@ struct WatchCommand: ReadOnlyCommand {
             case .json, .id:
                 let note = artifacts.isEmpty
                     ? "No artifacts for job \(locator.jobNumber)."
-                    : "\(artifacts.count) artifact(s) — \(downloadHint)"
+                    : "\(artifacts.count) artifact(s) — " + Self.downloadHint(jobNumber: locator.jobNumber,
+                                                                              project: locator.project,
+                                                                              readOnly: CircleCIAPI.shared.readOnly)
                 FileHandle.standardError.write(Data((note + "\n").utf8))
             }
         } catch {
@@ -112,12 +114,13 @@ struct WatchCommand: ReadOnlyCommand {
     }
 
     /// How to fetch the artifacts. Under `cirqueduci ro`, it names the read-only
-    /// form, which writes one artifact to stdout instead of files to a directory.
-    private var downloadHint: String {
-        if CircleCIAPI.shared.readOnly {
-            return "download one with: cirqueduci ro artifacts \(locator.jobNumber) --project \(locator.project) --download <artifact-path> > <file>"
+    /// form, which writes one artifact to stdout instead of files to a
+    /// directory. The path is quoted because artifact paths often start with `~`.
+    static func downloadHint(jobNumber: Int, project: String, readOnly: Bool) -> String {
+        if readOnly {
+            return "download one with: cirqueduci ro artifacts \(jobNumber) --project \(project) --download '<artifact-path>' > <file>"
         }
-        return "download them with: cirqueduci artifacts \(locator.jobNumber) --project \(locator.project) --download <dir>"
+        return "download them with: cirqueduci artifacts \(jobNumber) --project \(project) --download <dir>"
     }
 
     /// A compact one-line progress marker, e.g.

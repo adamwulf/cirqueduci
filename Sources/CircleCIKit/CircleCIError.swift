@@ -23,6 +23,8 @@ public enum CircleCIError: Error, LocalizedError {
     case artifactNotFound(path: String)
     case multipleArtifacts(path: String, count: Int)
     case invalidArtifactURL(path: String)
+    /// Refused to write binary artifact bytes to a terminal.
+    case stdoutIsTerminal(suggestedFileName: String)
 
     public var errorDescription: String? {
         switch self {
@@ -55,12 +57,26 @@ public enum CircleCIError: Error, LocalizedError {
         case .readOnlyViolation(let method, let url):
             return "read-only mode: refused to send \(method) \(url.absoluteString) (only GET requests are allowed under `cirqueduci ro`)"
         case .artifactNotFound(let path):
+            if let unexpanded = CircleCIError.unexpandedHomePath(path) {
+                return "no artifact has the path \"\(path)\". The shell expanded `~`: quote the path, for example '\(unexpanded)'"
+            }
             return "no artifact has the path \"\(path)\" (list the job's artifacts to see their exact paths)"
         case .multipleArtifacts(let path, let count):
-            return "\(count) artifacts have the path \"\(path)\", one per node, so one cannot be chosen"
+            return "\(count) artifacts have the path \"\(path)\", one on each of \(count) nodes. Downloading one of them by path is not supported"
         case .invalidArtifactURL(let path):
             return "the URL of the artifact \"\(path)\" is not valid"
+        case .stdoutIsTerminal(let suggestedFileName):
+            return "stdout is a terminal. Redirect it to a file, for example: > \(suggestedFileName)"
         }
+    }
+
+    /// Artifact paths often start with `~`, which an unquoted shell argument
+    /// expands to the home directory. Returns the path with `~` restored when
+    /// `path` looks like that happened, otherwise nil.
+    static func unexpandedHomePath(_ path: String, home: String = NSHomeDirectory()) -> String? {
+        let prefix = home.hasSuffix("/") ? home : home + "/"
+        guard path.hasPrefix(prefix) else { return nil }
+        return "~/" + path.dropFirst(prefix.count)
     }
 
     /// Extracts the coding path and underlying reason from a `DecodingError`
