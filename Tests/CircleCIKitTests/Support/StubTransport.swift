@@ -42,16 +42,25 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
         let reply: (HTTPRequest) -> StubReply
     }
 
-    private(set) var requests: [HTTPRequest] = []
+    private let lock = NSLock()
+    private var recordedRequests: [HTTPRequest] = []
     private var matchers: [Matcher] = []
 
+    var requests: [HTTPRequest] {
+        lock.withLock { recordedRequests }
+    }
+
     init() {}
+
+    private func register(_ matcher: Matcher) {
+        lock.withLock { matchers.append(matcher) }
+    }
 
     /// Convenience: reply with `json` when the request URL contains `pathFragment`
     /// (and, optionally, uses `method`).
     @discardableResult
     func on(_ pathFragment: String, method: String? = nil, status: Int = 200, json: String) -> StubTransport {
-        matchers.append(Matcher(
+        register(Matcher(
             matches: { request in
                 if let method = method, request.method != method { return false }
                 return request.url.absoluteString.contains(pathFragment)
@@ -65,7 +74,7 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
     /// keyed by the page-token query item).
     @discardableResult
     func on(where predicate: @escaping (HTTPRequest) -> Bool, reply: @escaping (HTTPRequest) -> StubReply) -> StubTransport {
-        matchers.append(Matcher(matches: predicate, reply: reply))
+        register(Matcher(matches: predicate, reply: reply))
         return self
     }
 
@@ -74,7 +83,7 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
     @discardableResult
     func onSequence(_ pathFragment: String, method: String? = nil, replies: [StubReply]) -> StubTransport {
         var index = 0
-        matchers.append(Matcher(
+        register(Matcher(
             matches: { request in
                 if let method = method, request.method != method { return false }
                 return request.url.absoluteString.contains(pathFragment)
@@ -89,16 +98,18 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
     }
 
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        requests.append(request)
-        for matcher in matchers where matcher.matches(request) {
-            let reply = matcher.reply(request)
-            if reply.delay > 0 {
-                try await Task.sleep(nanoseconds: UInt64(reply.delay * 1_000_000_000))
-            }
-            return HTTPResponse(status: reply.status, headers: reply.headers, body: reply.body)
+        let reply = lock.withLock {
+            recordedRequests.append(request)
+            return matchers.first { $0.matches(request) }?.reply(request)
         }
-        return HTTPResponse(status: 599,
-                            headers: [:],
-                            body: Data("no stub matched \(request.method) \(request.url.absoluteString)".utf8))
+        guard let reply else {
+            return HTTPResponse(status: 599,
+                                headers: [:],
+                                body: Data("no stub matched \(request.method) \(request.url.absoluteString)".utf8))
+        }
+        if reply.delay > 0 {
+            try await Task.sleep(nanoseconds: UInt64(reply.delay * 1_000_000_000))
+        }
+        return HTTPResponse(status: reply.status, headers: reply.headers, body: reply.body)
     }
 }

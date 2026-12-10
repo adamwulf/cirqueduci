@@ -111,146 +111,131 @@ final class ClientCoverageTests: XCTestCase {
 
     // MARK: - Recent activity overview
 
-    func testRecentActivityFiltersOutOfWindowAndAttachesWorkflows() async throws {
-        let since = try XCTUnwrap(CircleCIDate.parse("2026-08-14T00:00:00.000Z"))
-        let pipelinesJSON = """
-        { "items": [
-            { "id": "p-new", "number": 20483, "errors": [], "state": "created",
-              "created_at": "2026-08-14T20:00:00.000Z", "updated_at": "2026-08-14T20:05:00.000Z",
-              "vcs": { "branch": "agent/web-snapshot-selection" } },
-            { "id": "p-old", "number": 20000, "errors": [], "state": "created",
-              "created_at": "2026-08-10T00:00:00.000Z", "updated_at": "2026-08-10T00:00:00.000Z" }
-          ], "next_page_token": null }
-        """
-        let workflowsJSON = """
-        { "items": [
-            { "id": "wf-1", "name": "release-deploy", "status": "running", "pipeline_id": "p-new",
-              "created_at": "2026-08-14T20:01:00.000Z" },
-            { "id": "wf-2", "name": "alpha-deploy", "status": "on_hold", "pipeline_id": "p-new",
-              "created_at": "2026-08-14T20:01:00.000Z" }
-          ], "next_page_token": null }
-        """
-        // Register the more-specific "/workflow" matcher first; the pipelines-list
-        // URL contains "/pipeline" but not "/workflow", so each routes correctly.
+    func testRecentActivityFindsRunningJobInHeldWorkflow() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
         let stub = StubTransport()
-            .on("/workflow", json: workflowsJSON)
-            .on("/pipeline", json: pipelinesJSON)
+            .on("/pipeline/p-active/workflow", json: """
+                { "items": [{ "id": "release", "name": "release", "status": "on_hold" }] }
+                """)
+            .on("/workflow/release/job", json: """
+                { "items": [
+                    { "id": "job", "name": "mac-release", "type": "build",
+                      "status": "running", "job_number": 112132, "started_at": "2026-12-09T22:46:05.021Z" },
+                    { "id": "gate", "name": "approve-ios-release", "type": "approval",
+                      "status": "on_hold", "started_at": "2026-12-09T22:40:00Z" },
+                    { "id": "blocked", "name": "ios-release", "type": "build", "status": "blocked" }
+                ] }
+                """)
+            .on("/pipeline/p-idle/workflow", json: """
+                { "items": [{ "id": "idle", "name": "release", "status": "on_hold" }] }
+                """)
+            .on("/workflow/idle/job", json: """
+                { "items": [
+                    { "id": "gate", "name": "approve-mac-release", "type": "approval",
+                      "status": "on_hold", "started_at": "2026-12-09T22:35:00Z" },
+                    { "id": "blocked", "name": "mac-release", "type": "build", "status": "blocked" }
+                ] }
+                """)
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [
+                    { "id": "p-idle", "number": 21431, "state": "created", "created_at": "2026-12-09T22:35:00Z" },
+                    { "id": "p-active", "number": 21430, "state": "created", "updated_at": "2026-12-09T21:58:40Z" }
+                ] }
+                """)
         let client = makeClient(stub)
-
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(activity.count, 1, "the pipeline older than `since` must be excluded")
-        let first = try XCTUnwrap(activity.first)
-        XCTAssertEqual(first.pipeline.id, "p-new")
-        XCTAssertEqual(first.workflows.count, 2)
-        XCTAssertTrue(first.isActive)
-        XCTAssertEqual(first.workflowSummary, "1 running, 1 on_hold")
-        XCTAssertFalse(stub.requests.contains { $0.url.absoluteString.contains("p-old") },
-                       "must not fetch workflows for a pipeline outside the window")
+        XCTAssertEqual(activity.map(\.pipeline.id), ["p-active"])
+        let row = try XCTUnwrap(activity.first)
+        XCTAssertTrue(row.isActive)
+        XCTAssertEqual(row.workflowSummary, "1 on_hold")
+        XCTAssertEqual(row.jobs.map(\.id), ["job"])
+        let table = try OutputFormatter.render(activity, format: .table)
+        XCTAssertTrue(table.contains("mac-release #112132 (running)"))
+        XCTAssertTrue(table.contains("2026-12-09T22:46:05.021Z"))
+        XCTAssertEqual(try OutputFormatter.render(activity, format: .id), "p-active")
     }
 
-    func testRecentActivityMarksPipelinesWithNoWorkflows() async throws {
-        let since = try XCTUnwrap(CircleCIDate.parse("2026-08-14T00:00:00.000Z"))
-        let pipelinesJSON = """
-        { "items": [
-            { "id": "p-tag", "number": 20482, "errors": [], "state": "created",
-              "created_at": "2026-08-14T20:00:00.000Z", "updated_at": "2026-08-14T20:00:00.000Z",
-              "vcs": { "tag": "builds/macrelease/10876" } }
-          ], "next_page_token": null }
-        """
-        let emptyWorkflows = "{ \"items\": [], \"next_page_token\": null }"
+    func testRecentActivityShowsQueuedJobsAndOrdersByJobTime() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
         let stub = StubTransport()
-            .on("/workflow", json: emptyWorkflows)
-            .on("/pipeline", json: pipelinesJSON)
+            .on("/pipeline/p-new/workflow", json: """
+                { "items": [{ "id": "new", "name": "test", "status": "success" }] }
+                """)
+            .on("/workflow/new/job", json: """
+                { "items": [{ "id": "completed-new", "name": "test", "type": "build", "status": "success",
+                    "started_at": "2026-12-09T21:55:00Z", "stopped_at": "2026-12-09T22:00:00Z" }] }
+                """)
+            .on("/pipeline/p-older/workflow", json: """
+                { "items": [{ "id": "older", "name": "test", "status": "on_hold" }] }
+                """)
+            .on("/workflow/older/job", json: """
+                { "items": [{ "id": "completed-older", "name": "test", "type": "build", "status": "failed",
+                    "stopped_at": "2026-12-09T22:55:00Z" }] }
+                """)
+            .on("/pipeline/p-queued/workflow", json: """
+                { "items": [{ "id": "queue", "name": "release", "status": "on_hold" }] }
+                """)
+            .on("/workflow/queue/job", json: """
+                { "items": [
+                    { "id": "sibling", "name": "prepare", "type": "build", "status": "success",
+                      "stopped_at": "2026-12-09T22:25:00Z" },
+                    { "id": "queued", "name": "release", "type": "build", "status": "queued" },
+                    { "id": "old", "name": "old", "type": "build", "status": "success",
+                      "stopped_at": "2026-12-09T21:59:59Z" },
+                    { "id": "skipped", "name": "skipped", "type": "build", "status": "not_run",
+                      "stopped_at": "2026-12-09T22:50:00Z" }
+                ] }
+                """)
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [
+                    { "id": "p-new", "state": "created", "created_at": "2026-12-09T21:50:00Z" },
+                    { "id": "p-older", "state": "created", "created_at": "2026-12-09T21:30:00Z" },
+                    { "id": "p-queued", "state": "created", "created_at": "2026-12-08T22:00:00Z" }
+                ] }
+                """)
         let client = makeClient(stub)
-
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(activity.count, 1)
-        XCTAssertEqual(activity.first?.workflowSummary, "no workflows")
-        XCTAssertFalse(activity.first?.isActive ?? true)
+        XCTAssertEqual(activity.map(\.pipeline.id), ["p-queued", "p-older", "p-new"])
+        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["queued", "sibling", "completed-older", "completed-new"])
+
+        let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
+                                                      onlyRunning: true)
+        XCTAssertEqual(running.map(\.pipeline.id), ["p-queued"])
+        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["queued"])
     }
 
-    func testRecentActivityFollowsNextPageTokenAndFiltersByWindow() async throws {
-        let since = try XCTUnwrap(CircleCIDate.parse("2026-08-14T00:00:00.000Z"))
-        let page1 = """
-        { "items": [
-            { "id": "pA", "number": 3, "errors": [], "state": "created", "updated_at": "2026-08-14T20:00:00.000Z" }
-          ], "next_page_token": "tok" }
-        """
-        let page2 = """
-        { "items": [
-            { "id": "pB", "number": 2, "errors": [], "state": "created", "updated_at": "2026-08-14T10:00:00.000Z" },
-            { "id": "pC", "number": 1, "errors": [], "state": "created", "updated_at": "2026-08-10T00:00:00.000Z" }
-          ], "next_page_token": null }
-        """
-        let emptyWorkflows = "{ \"items\": [], \"next_page_token\": null }"
+    func testRecentActivityPaginatesPipelinesAndJobsWithinScanCap() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
         let stub = StubTransport()
-            .on("/workflow", json: emptyWorkflows)
-            .on(where: { $0.url.absoluteString.contains("/pipeline") && !$0.url.absoluteString.contains("/workflow") }) { request in
-                request.url.absoluteString.contains("page-token") ? StubReply(json: page2) : StubReply(json: page1)
-            }
+            .on("/project/gh/museapphq/Muse/pipeline?page-token=more", json: """
+                { "items": [{ "id": "p-active", "state": "created" }, { "id": "p-beyond", "state": "created" }] }
+                """)
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [{ "id": "p-old", "state": "created" }, { "id": "p-tag", "state": "created" }],
+                  "next_page_token": "more" }
+                """)
+            .on("/pipeline/p-old/workflow", json: """
+                { "items": [{ "id": "old", "name": "test", "status": "success",
+                    "stopped_at": "2026-12-09T21:00:00Z" }] }
+                """)
+            .on("/pipeline/p-tag/workflow", json: "{ \"items\": [] }")
+            .on("/pipeline/p-active/workflow", json: """
+                { "items": [{ "id": "active", "name": "release", "status": "running" }] }
+                """)
+            .on("/workflow/active/job?page-token=jobs", json: """
+                { "items": [{ "id": "running", "name": "release", "type": "build",
+                    "status": "running", "started_at": "2026-12-09T21:00:00Z" }] }
+                """)
+            .on("/workflow/active/job", json: """
+                { "items": [], "next_page_token": "jobs" }
+                """)
         let client = makeClient(stub)
-
-        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(activity.map { $0.pipeline.id }, ["pA", "pB"], "spans pages, keeps only in-window pipelines")
-        let listRequests = stub.requests.filter {
-            $0.url.absoluteString.contains("/pipeline") && !$0.url.absoluteString.contains("/workflow")
-        }
-        XCTAssertEqual(listRequests.count, 2, "must follow next_page_token to the second page")
-        XCTAssertFalse(stub.requests.contains { $0.url.absoluteString.contains("pC") },
-                       "must not fetch workflows for a pipeline outside the window")
-    }
-
-    func testRecentActivityKeepsRecentlyRerunOldPipelineBelowTheBoundary() async throws {
-        // The list is ordered by creation, so an old pipeline rerun today sits
-        // BELOW a pipeline last updated just before the window. Early-stopping on
-        // the first out-of-window entry would wrongly drop the rerun; filtering
-        // each pipeline independently keeps it.
-        let since = try XCTUnwrap(CircleCIDate.parse("2026-08-14T00:00:00.000Z"))
-        let page = """
-        { "items": [
-            { "id": "pTop", "number": 3, "errors": [], "state": "created",
-              "created_at": "2026-08-14T20:00:00.000Z", "updated_at": "2026-08-14T20:05:00.000Z" },
-            { "id": "pMid", "number": 2, "errors": [], "state": "created",
-              "created_at": "2026-08-13T23:00:00.000Z", "updated_at": "2026-08-13T23:30:00.000Z" },
-            { "id": "pRerun", "number": 1, "errors": [], "state": "created",
-              "created_at": "2026-08-10T00:00:00.000Z", "updated_at": "2026-08-14T21:00:00.000Z" }
-          ], "next_page_token": null }
-        """
-        let emptyWorkflows = "{ \"items\": [], \"next_page_token\": null }"
-        let stub = StubTransport()
-            .on("/workflow", json: emptyWorkflows)
-            .on(where: { $0.url.absoluteString.contains("/pipeline") && !$0.url.absoluteString.contains("/workflow") }) { _ in StubReply(json: page) }
-        let client = makeClient(stub)
-
-        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(activity.map { $0.pipeline.id }, ["pTop", "pRerun"],
-                       "the recently rerun old pipeline must survive even though an out-of-window one precedes it")
-    }
-
-    func testRecentActivityIncludesBoundaryAndRespectsCap() async throws {
-        let since = try XCTUnwrap(CircleCIDate.parse("2026-08-14T00:00:00.000Z"))
-        let page = """
-        { "items": [
-            { "id": "pA", "number": 3, "errors": [], "state": "created", "updated_at": "2026-08-14T20:00:00.000Z" },
-            { "id": "pBoundary", "number": 2, "errors": [], "state": "created", "updated_at": "2026-08-14T00:00:00.000Z" },
-            { "id": "pOld", "number": 1, "errors": [], "state": "created", "updated_at": "2026-08-13T23:59:59.000Z" }
-          ], "next_page_token": null }
-        """
-        let emptyWorkflows = "{ \"items\": [], \"next_page_token\": null }"
-        func makeStub() -> StubTransport {
-            StubTransport()
-                .on("/workflow", json: emptyWorkflows)
-                .on(where: { $0.url.absoluteString.contains("/pipeline") && !$0.url.absoluteString.contains("/workflow") }) { _ in StubReply(json: page) }
-        }
-
-        // Inclusive lower bound: the pipeline exactly at `since` is kept; the one
-        // a second earlier is dropped and stops the scan.
-        let all = try await makeClient(makeStub()).recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(all.map { $0.pipeline.id }, ["pA", "pBoundary"])
-
-        // Cap: never return more than maxPipelines.
-        let capped = try await makeClient(makeStub()).recentActivity(projectSlug: "gh/museapphq/Muse", since: since, maxPipelines: 1)
-        XCTAssertEqual(capped.map { $0.pipeline.id }, ["pA"])
+        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
+                                                       maxPipelines: 3)
+        XCTAssertEqual(activity.map(\.pipeline.id), ["p-active"])
+        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["running"])
+        XCTAssertFalse(stub.requests.contains { $0.url.path == "/api/v2/workflow/old/job" })
+        XCTAssertFalse(stub.requests.contains { $0.url.path.contains("p-beyond") })
     }
 
     // MARK: - Exit-code semantics

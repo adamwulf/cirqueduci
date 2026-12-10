@@ -10,17 +10,17 @@ import CircleCIKit
 struct RecentCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "recent",
-        abstract: "Show pipelines with activity in a recent window, each with a rollup of its workflow statuses."
+        abstract: "Show active jobs and recent job activity by pipeline."
     )
 
     @Option(name: [.short, .long], help: "Project slug, e.g. gh/museapphq/Muse.")
     var project: String
 
     // `-h` is reserved for --help, so this option is long-only.
-    @Option(name: .long, help: "How many hours back to include.")
+    @Option(name: .long, help: "Hours of job history to show. Active jobs within the pipeline scan have no age limit.")
     var hours: Double = 24
 
-    @Flag(name: .long, help: "Only pipelines that still have a running or on_hold workflow.")
+    @Flag(name: .long, help: "Only show running and queued jobs.")
     var running: Bool = false
 
     @Option(name: [.short, .long], help: "Maximum number of pipelines to scan.")
@@ -40,14 +40,12 @@ struct RecentCommand: ReadOnlyCommand {
 
     func run() async throws {
         let since = Date().addingTimeInterval(-hours * 3600)
-        var activity = try await CircleCIClient.shared.recentActivity(
+        let activity = try await CircleCIClient.shared.recentActivity(
             projectSlug: project,
             since: since,
-            maxPipelines: limit
+            maxPipelines: limit,
+            onlyRunning: running
         )
-        if running {
-            activity = activity.filter { $0.isActive }
-        }
         try Cirqueduci.emit(activity, format: format)
     }
 }

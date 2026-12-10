@@ -50,16 +50,28 @@ extension Pipeline: CircleCIRow {
 }
 
 extension PipelineActivity: CircleCIRow {
-    public static var tableColumns: [String] { ["NUMBER", "UPDATED", "BRANCH/TAG", "WORKFLOWS", "ID"] }
+    public static var tableColumns: [String] { ["NUMBER", "JOBS", "JOB ACTIVITY", "BRANCH/TAG", "ID"] }
     public var tableValues: [String] {
         [
             pipeline.number.map(String.init) ?? "-",
-            short(pipeline.updatedAt ?? pipeline.createdAt),
+            jobSummary,
+            short(activityAt),
             nonEmpty(pipeline.vcs?.branch ?? pipeline.vcs?.tag),
-            workflowSummary,
             pipeline.id
         ]
     }
+
+    private var jobSummary: String {
+        let active = jobs.filter(\.isRunningOrQueued).map { job in
+            let number = job.jobNumber.map { " #\($0)" } ?? ""
+            return "\(job.name)\(number) (\(job.status))"
+        }
+        let completed = Dictionary(grouping: jobs.filter { !$0.isRunningOrQueued }, by: \.status)
+        let counts = completed.sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { "\($0.value.count) \($0.key)" }
+        return (active + counts).joined(separator: ", ")
+    }
+
     // The pipeline UUID is a valid input to `workflows`, so it stays the id.
     public var idValue: String { pipeline.id }
 }
