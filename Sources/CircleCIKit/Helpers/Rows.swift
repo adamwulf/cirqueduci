@@ -77,15 +77,25 @@ extension PipelineActivity: CircleCIRow {
     }
 
     private var details: String {
-        let active = jobs.filter(\.isRunningOrQueued).map { job in
-            let number = job.jobNumber.map { " #\($0)" } ?? ""
-            return "\(job.name)\(number) (\(job.status))"
+        let work = jobs.filter { $0.isRunningOrQueued || $0.isCompletedWork }
+        let builds = work.filter { !$0.isApprovalNotification }
+        let active = Dictionary(grouping: builds.filter(\.isRunningOrQueued), by: \.status)
+        var summary = [JobStatus.running, .queued].compactMap { status in
+            active[status].map { "\($0.count) \(status)" }
         }
-        let approvals = jobs.filter(\.isApprovable).map { "approval: \($0.name)" }
-        let completed = Dictionary(grouping: jobs.filter { $0.isCompletedWork && !$0.isApprovalNotification }, by: \.status)
+
+        let pendingApprovals = jobs.filter(\.isApprovable).count
+        if approvalWait == .includesUnnamed {
+            summary.append(pendingApprovals == 0 ? "awaiting approval" : "\(pendingApprovals)+ pending approvals")
+        } else if pendingApprovals > 0 {
+            let label = pendingApprovals == 1 ? "pending approval" : "pending approvals"
+            summary.append("\(pendingApprovals) \(label)")
+        }
+
+        let completed = Dictionary(grouping: builds.filter(\.isCompletedWork), by: \.status)
         let counts = completed.sorted { $0.key.rawValue < $1.key.rawValue }
             .map { "\($0.value.count) \($0.key)" }
-        let notifications = jobs.filter { $0.isApprovalNotification && $0.isCompletedWork }
+        let notifications = work.filter(\.isApprovalNotification)
         let notificationCounts = Dictionary(grouping: notifications, by: \.status)
             .sorted { $0.key.rawValue < $1.key.rawValue }
             .map { status, jobs in
@@ -93,8 +103,7 @@ extension PipelineActivity: CircleCIRow {
                 let qualifier = status == .success ? "" : "\(status) "
                 return "\(jobs.count) \(qualifier)\(label)"
             }
-        var summary = active + approvals + counts + notificationCounts
-        if approvalWait == .includesUnnamed { summary.insert("awaiting approval", at: 0) }
+        summary += counts + notificationCounts
         if isPending { summary.append("waiting for workflows") }
         return summary.isEmpty ? "-" : summary.joined(separator: ", ")
     }

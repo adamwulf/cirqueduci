@@ -121,8 +121,14 @@ final class ClientCoverageTests: XCTestCase {
                 { "items": [
                     { "id": "job", "name": "mac-release", "type": "build",
                       "status": "running", "job_number": 112132, "started_at": "2026-12-09T22:46:05.021Z" },
+                    { "id": "job-2", "name": "mac-dmg", "type": "build",
+                      "status": "running", "job_number": 112133 },
+                    { "id": "queued", "name": "ios-beta", "type": "build",
+                      "status": "queued", "job_number": 112134 },
                     { "id": "gate", "name": "approve-ios-release", "type": "approval",
                       "status": "on_hold", "started_at": "2026-12-09T22:40:00Z" },
+                    { "id": "gate-2", "name": "approve-setapp-release", "type": "approval",
+                      "status": "on_hold" },
                     { "id": "blocked", "name": "ios-release", "type": "build", "status": "blocked" }
                 ] }
                 """)
@@ -150,20 +156,37 @@ final class ClientCoverageTests: XCTestCase {
         XCTAssertFalse(waiting.isActive)
         XCTAssertEqual(waiting.jobs.map(\.id), ["gate"])
         XCTAssertEqual(Array(waiting.tableValues.prefix(4)),
-                       ["21431", "Waiting", "approval: approve-mac-release", "2026-12-09T22:35:00.000Z"])
+                       ["21431", "Waiting", "1 pending approval", "2026-12-09T22:35:00.000Z"])
         let row = try XCTUnwrap(activity.last)
         XCTAssertTrue(row.isActive)
         XCTAssertEqual(row.workflowSummary, "1 on_hold")
-        XCTAssertEqual(row.jobs.map(\.id), ["job", "gate"])
+        XCTAssertEqual(row.jobs.map(\.id), ["job", "job-2", "queued", "gate", "gate-2"])
         let table = try OutputFormatter.render(activity, format: .table)
-        XCTAssertTrue(table.contains("mac-release #112132 (running)"))
+        XCTAssertTrue(table.contains("2 running, 1 queued, 2 pending approvals"))
+        XCTAssertFalse(table.contains("mac-dmg"))
+        XCTAssertFalse(table.contains("approve-setapp-release"))
         XCTAssertTrue(table.contains("2026-12-09T22:46:05.021Z"))
+
+        struct ActivityJobs: Decodable {
+            let jobs: [Job]
+        }
+        let json = try OutputFormatter.render(activity, format: .json)
+        let jsonRows = try CircleCIJSON.decoder.decode([ActivityJobs].self, from: Data(json.utf8))
+        let jsonl = try OutputFormatter.render(activity, format: .jsonl)
+        let jsonlRows = try jsonl.split(separator: "\n").map { line in
+            try CircleCIJSON.decoder.decode(ActivityJobs.self, from: Data(line.utf8))
+        }
+        for rows in [jsonRows, jsonlRows] {
+            XCTAssertEqual(rows.map { $0.jobs.map(\.name) }, activity.map { $0.jobs.map(\.name) })
+            XCTAssertEqual(rows.map { $0.jobs.map(\.jobNumber) }, activity.map { $0.jobs.map(\.jobNumber) })
+        }
         XCTAssertEqual(try OutputFormatter.render(activity, format: .id), "p-idle\np-active")
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
                                                       onlyRunning: true)
         XCTAssertEqual(running.map(\.pipeline.id), ["p-active"])
-        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["job"])
+        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["job", "job-2", "queued"])
+        XCTAssertEqual(running.map { $0.tableValues[2] }, ["2 running, 1 queued"])
     }
 
     func testRecentActivityShowsQueuedJobsAndOrdersByPipelineNumber() async throws {
@@ -209,6 +232,9 @@ final class ClientCoverageTests: XCTestCase {
         XCTAssertEqual(activity.map(\.pipeline.id), ["p-new", "p-older", "p-queued"])
         XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["completed-new", "completed-older", "queued", "sibling"])
         XCTAssertEqual(activity.map { $0.tableValues[1] }, ["Succeeded", "Waiting", "Queued"])
+        XCTAssertEqual(activity.map { $0.tableValues[2] }, [
+            "1 success", "awaiting approval, 1 failed", "1 queued, awaiting approval, 1 success"
+        ])
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
                                                       onlyRunning: true)
@@ -261,7 +287,7 @@ final class ClientCoverageTests: XCTestCase {
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(4)) }, [
             ["4", "Pending", "waiting for workflows", "2026-12-09T22:01:00.000Z"],
             ["3", "Notifications", "2 notifications", "2026-12-09T22:31:00.000Z"],
-            ["2", "Waiting", "approval: approve-release, 1 notification", "2026-12-09T22:30:00.000Z"]
+            ["2", "Waiting", "1 pending approval, 1 notification", "2026-12-09T22:30:00.000Z"]
         ])
         XCTAssertEqual(PipelineActivity.tableColumns, ["NUMBER", "STATUS", "DETAILS", "LAST ACTIVITY", "BRANCH/TAG", "ID"])
     }
@@ -304,14 +330,14 @@ final class ClientCoverageTests: XCTestCase {
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(4)) }, [
-            ["2", "Waiting", "approval: approve-new", "2026-12-09T22:03:00.000Z"],
-            ["1", "Waiting", "awaiting approval, slack/approval-notification-1 #101 (running), approval: approve-earlier",
+            ["2", "Waiting", "1 pending approval", "2026-12-09T22:03:00.000Z"],
+            ["1", "Waiting", "1+ pending approvals, 1 running notification",
              "2026-12-09T22:09:00.000Z"]
         ])
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since, onlyRunning: true)
         XCTAssertEqual(running.map { Array($0.tableValues.prefix(3)) }, [
-            ["1", "Notifications", "slack/approval-notification-1 #101 (running)"]
+            ["1", "Notifications", "1 running notification"]
         ])
     }
 
@@ -359,14 +385,14 @@ final class ClientCoverageTests: XCTestCase {
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [
-            ["2", "Failed", "slack/approval-notification-1 #101 (running), 1 success"],
+            ["2", "Failed", "1 success, 1 running notification"],
             ["1", "Succeeded", "1 notification"]
         ])
         XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["e", "b", "d"])
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since, onlyRunning: true)
         XCTAssertEqual(running.map { Array($0.tableValues.prefix(3)) }, [
-            ["2", "Failed", "slack/approval-notification-1 #101 (running)"]
+            ["2", "Failed", "1 running notification"]
         ])
         XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["e"])
     }
@@ -417,7 +443,7 @@ final class ClientCoverageTests: XCTestCase {
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [
-            ["2", "Succeeded", "approval: approve-test, 1 failed, 1 success"],
+            ["2", "Succeeded", "1 pending approval, 1 failed, 1 success"],
             ["1", "-", "1 notification"]
         ])
         XCTAssertFalse(stub.requests.contains { $0.url.path == "/api/v2/workflow/original/job" })
