@@ -49,13 +49,13 @@ jobs, approval waits, and pipelines still starting (24 hours by default).
 Running and queued jobs within the scan have no age limit. Use `--running` to
 see only those jobs.
 
-The table shows active job names and numbers, names of pending approval gates,
-and counts of recently completed jobs. The status uses the latest attempt of
-each workflow and can reflect builds outside the activity window. Jobs named
+The table shows counts of running and queued jobs, pending approvals, and
+recently completed jobs by outcome. The status uses the latest attempt of each
+workflow and can reflect builds outside the activity window. Jobs named
 `slack/approval-notification-*` are counted as notifications. `LAST ACTIVITY`
 uses the latest matching job timestamp, with workflow and pipeline timestamps
-as fallbacks. `--format json` includes the matching jobs alongside each
-pipeline and its workflows.
+as fallbacks. Use `--format json` or `--format jsonl` for the matching jobs,
+including names and job numbers, alongside each pipeline and its workflows.
 
 ```bash
 # Who am I / my orgs
