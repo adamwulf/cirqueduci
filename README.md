@@ -43,12 +43,19 @@ The token is sent to CircleCI as the `Circle-Token` header.
 Every listing command accepts `--format table|json|jsonl|id` (default `table`).
 Project slugs use the v2 form, e.g. `gh/museapphq/Muse`.
 
-`recent` scans the newest 50 pipelines by default (`--limit`). It shows
-pipelines with running or queued jobs first, followed by recent job activity.
-`--hours` controls the history window (24 hours by default). Active jobs are
-included regardless of age within the scan. Pending approvals and jobs blocked
-by dependencies are excluded. The table shows active job names and numbers, and
-`--format json` includes the matching jobs alongside each pipeline and its workflows.
+`recent` scans the newest 50 pipelines by default (`--limit`) and sorts matching
+rows by descending pipeline number. `--hours` controls the window for completed
+jobs, approval waits, and pipelines still starting (24 hours by default).
+Running and queued jobs within the scan have no age limit. Use `--running` to
+see only those jobs.
+
+The table shows active job names and numbers, names of pending approval gates,
+and counts of recently completed jobs. The status uses the latest attempt of
+each workflow and can reflect builds outside the activity window. Jobs named
+`slack/approval-notification-*` are counted as notifications. `LAST ACTIVITY`
+uses the latest matching job timestamp, with workflow and pipeline timestamps
+as fallbacks. `--format json` includes the matching jobs alongside each
+pipeline and its workflows.
 
 ```bash
 # Who am I / my orgs
@@ -64,7 +71,7 @@ cirqueduci pipelines --project gh/museapphq/Muse --branch main --limit 10
 cirqueduci pipelines --org gh/museapphq --mine
 cirqueduci pipelines <pipeline-id>
 
-# Show active and recent job activity by pipeline
+# Show running, waiting, and recent pipelines
 cirqueduci recent --project gh/museapphq/Muse
 cirqueduci recent --project gh/museapphq/Muse --hours 6
 cirqueduci recent --project gh/museapphq/Muse --running

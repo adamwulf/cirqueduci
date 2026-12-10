@@ -10,14 +10,14 @@ import CircleCIKit
 struct RecentCommand: ReadOnlyCommand {
     static var configuration = CommandConfiguration(
         commandName: "recent",
-        abstract: "Show active jobs and recent job activity by pipeline."
+        abstract: "Show running, waiting, and recent pipelines by descending pipeline number."
     )
 
     @Option(name: [.short, .long], help: "Project slug, e.g. gh/museapphq/Muse.")
     var project: String
 
     // `-h` is reserved for --help, so this option is long-only.
-    @Option(name: .long, help: "Hours of job history to show. Active jobs within the pipeline scan have no age limit.")
+    @Option(name: .long, help: "Hours of pipeline activity to show. Running and queued jobs have no age limit within the scan.")
     var hours: Double = 24
 
     @Flag(name: .long, help: "Only show running and queued jobs.")
