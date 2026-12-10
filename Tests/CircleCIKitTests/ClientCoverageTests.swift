@@ -319,8 +319,10 @@ final class ClientCoverageTests: XCTestCase {
                 ] }
                 """)
             .on("/pipeline/p-failed/workflow", json: """
-                { "items": [{ "id": "failed", "name": "failed", "status": "failed",
-                              "stopped_at": "2026-12-09T22:01:00Z" }] }
+                { "items": [
+                    { "id": "failed", "name": "failed", "status": "failed", "stopped_at": "2026-12-09T22:01:00Z" },
+                    { "id": "active-notify", "name": "notify", "status": "running" }
+                ] }
                 """)
             .on("/workflow/failed/job", json: """
                 { "items": [
@@ -329,6 +331,10 @@ final class ClientCoverageTests: XCTestCase {
                     { "id": "b", "name": "test", "type": "build", "status": "success",
                       "stopped_at": "2026-12-09T22:01:00Z" }
                 ] }
+                """)
+            .on("/workflow/active-notify/job", json: """
+                { "items": [{ "id": "e", "name": "slack/approval-notification-1", "type": "build",
+                              "status": "running", "job_number": 101 }] }
                 """)
             .on("/pipeline/p-mixed/workflow", json: """
                 { "items": [
@@ -347,10 +353,46 @@ final class ClientCoverageTests: XCTestCase {
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [
-            ["2", "Failed", "1 success"],
+            ["2", "Failed", "slack/approval-notification-1 #101 (running), 1 success"],
             ["1", "Succeeded", "1 notification"]
         ])
-        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["b", "d"])
+        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["e", "b", "d"])
+
+        let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since, onlyRunning: true)
+        XCTAssertEqual(running.map { Array($0.tableValues.prefix(3)) }, [
+            ["2", "Failed", "slack/approval-notification-1 #101 (running)"]
+        ])
+        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["e"])
+    }
+
+    func testRecentActivityUsesLatestWorkflowAttemptForStatus() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
+        let stub = StubTransport()
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [{ "id": "p-rerun", "number": 1, "state": "created" }] }
+                """)
+            .on("/pipeline/p-rerun/workflow", json: """
+                { "items": [
+                    { "id": "original", "name": "test", "status": "failed", "created_at": "2026-12-09T21:40:00Z",
+                      "stopped_at": "2026-12-09T21:55:00Z" },
+                    { "id": "successful-attempt", "name": "test", "status": "success", "created_at": "2026-12-09T22:02:00Z",
+                      "stopped_at": "2026-12-09T22:03:00Z" },
+                    { "id": "failed-attempt", "name": "test", "status": "failed", "created_at": "2026-12-09T21:58:00Z",
+                      "stopped_at": "2026-12-09T22:01:00Z" }
+                ] }
+                """)
+            .on("/workflow/failed-attempt/job", json: """
+                { "items": [{ "id": "a", "name": "test", "type": "build", "status": "failed",
+                              "stopped_at": "2026-12-09T22:01:00Z" }] }
+                """)
+            .on("/workflow/successful-attempt/job", json: """
+                { "items": [{ "id": "b", "name": "test", "type": "build", "status": "success",
+                              "stopped_at": "2026-12-09T22:03:00Z" }] }
+                """)
+        let client = makeClient(stub)
+        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
+        XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [["1", "Succeeded", "1 failed, 1 success"]])
+        XCTAssertFalse(stub.requests.contains { $0.url.path == "/api/v2/workflow/original/job" })
     }
 
     func testRecentActivityPaginatesPipelinesAndJobsWithinScanCap() async throws {

@@ -90,6 +90,11 @@ private extension PipelineState {
     var isStarting: Bool { self == .pending || self == .setupPending || self == .setup }
 }
 
+private struct WorkflowKey: Hashable {
+    let name: String
+    let tag: String?
+}
+
 extension CircleCIClient {
     /// Scans the newest `maxPipelines` by creation and returns matches by descending
     /// pipeline number. Running and queued jobs have no age limit. Unless
@@ -129,24 +134,30 @@ extension CircleCIClient {
     private func activity(for pipeline: Pipeline, since: Date, onlyRunning: Bool) async throws -> PipelineActivity? {
         let workflows = try await workflows(pipelineId: pipeline.id)
         let pipelineActivity = pipeline.updatedAt ?? pipeline.createdAt
-        var olderWorkflows: [Workflow] = []
+        // CircleCI assigns a new workflow ID to a rerun. Use the latest attempt
+        // of each workflow for status, keeping recent jobs from all attempts.
+        let attemptsByWorkflow = Dictionary(grouping: workflows) { WorkflowKey(name: $0.name, tag: $0.tag) }
+        let currentWorkflowIDs = Set(attemptsByWorkflow.values.flatMap { attempts in
+            let latest = attempts.compactMap(\.createdAt).max()
+            return attempts.filter { $0.createdAt == nil || $0.createdAt == latest }.map(\.id)
+        })
+        var deferredStatusWorkflows: [Workflow] = []
         var matchingJobs: [Job] = []
         var jobsForStatus: [Job] = []
         var isWaitingForApproval = false
         for workflow in workflows {
             try Task.checkCancellation()
-            if workflow.status.isFinished {
-                if onlyRunning { continue }
-                if let stoppedAt = workflow.stoppedAt, stoppedAt < since {
-                    olderWorkflows.append(workflow)
-                    continue
-                }
+            let isCurrent = currentWorkflowIDs.contains(workflow.id)
+            let stoppedBeforeWindow = workflow.stoppedAt.map { $0 < since } == true
+            if workflow.status.isFinished && (onlyRunning || stoppedBeforeWindow) {
+                if isCurrent { deferredStatusWorkflows.append(workflow) }
+                continue
             }
             let jobs = try await jobs(workflowId: workflow.id)
+            if isCurrent { jobsForStatus += jobs }
             matchingJobs += jobs.filter(\.isRunningOrQueued)
             if onlyRunning { continue }
 
-            jobsForStatus += jobs
             matchingJobs += jobs.filter { job in
                 guard job.isCompletedWork, let activityAt = job.activityAt else { return false }
                 return activityAt >= since
@@ -169,15 +180,17 @@ extension CircleCIClient {
             && pipelineActivity.map { $0 >= since } == true
         guard !matchingJobs.isEmpty || isWaitingForApproval || isRecentlyStarting else { return nil }
 
-        // Older outcomes can still determine the status of a pipeline with recent
-        // activity. Fetch those jobs only after the pipeline qualifies for a row.
-        for workflow in olderWorkflows {
-            try Task.checkCancellation()
-            jobsForStatus += try await jobs(workflowId: workflow.id)
+        // Completed jobs can still determine the status of a qualifying pipeline
+        // when it has no active build or approval wait.
+        let hasActiveBuild = jobsForStatus.contains { $0.isRunningOrQueued && !$0.isApprovalNotification }
+        if !isWaitingForApproval && !hasActiveBuild {
+            for workflow in deferredStatusWorkflows {
+                try Task.checkCancellation()
+                jobsForStatus += try await jobs(workflowId: workflow.id).filter(\.isCompletedWork)
+            }
         }
         let orderedJobs = matchingJobs.sorted { $0.isRunningOrQueued && !$1.isRunningOrQueued }
         return PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: orderedJobs,
-                                jobsForStatus: onlyRunning ? orderedJobs : jobsForStatus,
-                                isWaitingForApproval: isWaitingForApproval)
+                                jobsForStatus: jobsForStatus, isWaitingForApproval: isWaitingForApproval)
     }
 }
