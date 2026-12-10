@@ -50,26 +50,52 @@ extension Pipeline: CircleCIRow {
 }
 
 extension PipelineActivity: CircleCIRow {
-    public static var tableColumns: [String] { ["NUMBER", "JOBS", "JOB ACTIVITY", "BRANCH/TAG", "ID"] }
+    public static var tableColumns: [String] { ["NUMBER", "STATUS", "DETAILS", "LAST ACTIVITY", "BRANCH/TAG", "ID"] }
     public var tableValues: [String] {
-        [
+        let buildJobs = jobs.filter { $0.type != .approval && !$0.isApprovalNotification }
+        let notifications = jobs.filter(\.isApprovalNotification)
+        return [
             pipeline.number.map(String.init) ?? "-",
-            jobSummary,
+            status(buildJobs: buildJobs, notifications: notifications),
+            details(buildJobs: buildJobs, notifications: notifications),
             short(activityAt),
             nonEmpty(pipeline.vcs?.branch ?? pipeline.vcs?.tag),
             pipeline.id
         ]
     }
 
-    private var jobSummary: String {
-        let active = jobs.filter(\.isRunningOrQueued).map { job in
+    private func status(buildJobs: [Job], notifications: [Job]) -> String {
+        if buildJobs.contains(where: { $0.status == .running }) { return "Running" }
+        if buildJobs.contains(where: { $0.status == .queued }) { return "Queued" }
+        if isWaitingForApproval { return "Waiting" }
+        if isPending { return "Pending" }
+        if buildJobs.isEmpty && !notifications.isEmpty { return "Notifications" }
+        if buildJobs.contains(where: { $0.status.isFailure && $0.status != .canceled }) { return "Failed" }
+        if buildJobs.contains(where: { $0.status == .canceled }) { return "Canceled" }
+        if buildJobs.contains(where: { $0.status == .success }) { return "Succeeded" }
+        return "Finished"
+    }
+
+    private func details(buildJobs: [Job], notifications: [Job]) -> String {
+        let active = buildJobs.filter(\.isRunningOrQueued).map { job in
             let number = job.jobNumber.map { " #\($0)" } ?? ""
             return "\(job.name)\(number) (\(job.status))"
         }
-        let completed = Dictionary(grouping: jobs.filter { !$0.isRunningOrQueued }, by: \.status)
+        let approvals = jobs.filter(\.isApprovable).map { "approval: \($0.name)" }
+        let completed = Dictionary(grouping: buildJobs.filter { !$0.isRunningOrQueued }, by: \.status)
         let counts = completed.sorted { $0.key.rawValue < $1.key.rawValue }
             .map { "\($0.value.count) \($0.key)" }
-        return (active + counts).joined(separator: ", ")
+        let notificationCounts = Dictionary(grouping: notifications, by: \.status)
+            .sorted { $0.key.rawValue < $1.key.rawValue }
+            .map { status, jobs in
+                let label = jobs.count == 1 ? "notification" : "notifications"
+                let qualifier = status == .success ? "" : "\(status) "
+                return "\(jobs.count) \(qualifier)\(label)"
+            }
+        var summary = active + approvals + counts + notificationCounts
+        if approvals.isEmpty && isWaitingForApproval { summary.insert("awaiting approval", at: 0) }
+        if isPending { summary.append("waiting for workflows") }
+        return summary.isEmpty ? "-" : summary.joined(separator: ", ")
     }
 
     // The pipeline UUID is a valid input to `workflows`, so it stays the id.

@@ -22,9 +22,19 @@ public struct PipelineActivity: Encodable {
         jobs.contains { $0.isRunningOrQueued }
     }
 
-    /// The most recent observed start or stop of a job in this view.
+    /// The most recent job start or stop, with workflow and pipeline fallbacks.
     public var activityAt: Date? {
         jobs.compactMap { $0.stoppedAt ?? $0.startedAt }.max()
+            ?? workflows.compactMap { $0.stoppedAt ?? $0.createdAt }.max()
+            ?? pipeline.updatedAt ?? pipeline.createdAt
+    }
+
+    var isWaitingForApproval: Bool {
+        jobs.contains(where: \.isApprovable) || (!isActive && workflows.contains { $0.status == .onHold })
+    }
+
+    var isPending: Bool {
+        workflows.isEmpty && [.pending, .setupPending, .setup].contains(pipeline.state)
     }
 
     /// A compact rollup of the workflow statuses, most-active first, e.g.
@@ -55,12 +65,17 @@ extension Job {
     var isRunningOrQueued: Bool {
         type != .approval && (status == .running || status == .queued)
     }
+
+    var isApprovalNotification: Bool {
+        type == .build && name.hasPrefix("slack/approval-notification-")
+    }
 }
 
 extension CircleCIClient {
-    /// Scans the newest `maxPipelines` by creation. Includes running and queued
-    /// jobs regardless of age, plus jobs that started or stopped at or after
-    /// `since` unless `onlyRunning` is set. Approval jobs are excluded.
+    /// Scans the newest `maxPipelines` by creation and returns matches by descending
+    /// pipeline number. Running and queued jobs have no age limit. Unless
+    /// `onlyRunning` is set, includes recent finished jobs, approval waits, and
+    /// pipelines still starting.
     public func recentActivity(projectSlug: String,
                                since: Date,
                                maxPipelines: Int = 50,
@@ -85,7 +100,9 @@ extension CircleCIClient {
             }
         }
         return activity.compactMap { $0 }.sorted { lhs, rhs in
-            if lhs.isActive != rhs.isActive { return lhs.isActive }
+            let lhsNumber = lhs.pipeline.number ?? Int.min
+            let rhsNumber = rhs.pipeline.number ?? Int.min
+            if lhsNumber != rhsNumber { return lhsNumber > rhsNumber }
             return (lhs.activityAt ?? .distantPast) > (rhs.activityAt ?? .distantPast)
         }
     }
@@ -103,15 +120,23 @@ extension CircleCIClient {
             let jobs = try await jobs(workflowId: workflow.id)
             matchingJobs += jobs.filter { job in
                 if job.isRunningOrQueued { return true }
-                guard !onlyRunning, job.type != .approval, job.status.isFinished,
+                guard !onlyRunning else { return false }
+                if job.isApprovable { return !workflow.status.isFinished }
+                guard job.type != .approval, job.status.isFinished,
                       job.status != .notRun, let date = job.stoppedAt ?? job.startedAt else {
                     return false
                 }
                 return date >= since
             }
         }
-        guard !matchingJobs.isEmpty else { return nil }
         let orderedJobs = matchingJobs.sorted { $0.isRunningOrQueued && !$1.isRunningOrQueued }
-        return PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: orderedJobs)
+        let row = PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: orderedJobs)
+        if row.isActive { return row }
+        if onlyRunning { return nil }
+        if matchingJobs.contains(where: { $0.type != .approval }) { return row }
+        if (row.isWaitingForApproval || row.isPending), let activityAt = row.activityAt, activityAt >= since {
+            return row
+        }
+        return nil
     }
 }
