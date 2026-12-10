@@ -121,6 +121,10 @@ final class ClientCoverageTests: XCTestCase {
                 { "items": [
                     { "id": "job", "name": "mac-release", "type": "build",
                       "status": "running", "job_number": 112132, "started_at": "2026-12-09T22:46:05.021Z" },
+                    { "id": "job-2", "name": "mac-dmg", "type": "build",
+                      "status": "running", "job_number": 112133 },
+                    { "id": "queued", "name": "ios-beta", "type": "build",
+                      "status": "queued", "job_number": 112134 },
                     { "id": "gate", "name": "approve-ios-release", "type": "approval",
                       "status": "on_hold", "started_at": "2026-12-09T22:40:00Z" },
                     { "id": "gate-2", "name": "approve-setapp-release", "type": "approval",
@@ -156,19 +160,33 @@ final class ClientCoverageTests: XCTestCase {
         let row = try XCTUnwrap(activity.last)
         XCTAssertTrue(row.isActive)
         XCTAssertEqual(row.workflowSummary, "1 on_hold")
-        XCTAssertEqual(row.jobs.map(\.id), ["job", "gate", "gate-2"])
+        XCTAssertEqual(row.jobs.map(\.id), ["job", "job-2", "queued", "gate", "gate-2"])
         let table = try OutputFormatter.render(activity, format: .table)
-        XCTAssertTrue(table.contains("1 running, 2 pending approvals"))
+        XCTAssertTrue(table.contains("2 running, 1 queued, 2 pending approvals"))
+        XCTAssertFalse(table.contains("mac-dmg"))
         XCTAssertFalse(table.contains("approve-setapp-release"))
         XCTAssertTrue(table.contains("2026-12-09T22:46:05.021Z"))
-        XCTAssertTrue(try OutputFormatter.render(activity, format: .json).contains("approve-setapp-release"))
+
+        struct ActivityJobs: Decodable {
+            let jobs: [Job]
+        }
+        let json = try OutputFormatter.render(activity, format: .json)
+        let jsonRows = try CircleCIJSON.decoder.decode([ActivityJobs].self, from: Data(json.utf8))
+        let jsonl = try OutputFormatter.render(activity, format: .jsonl)
+        let jsonlRows = try jsonl.split(separator: "\n").map { line in
+            try CircleCIJSON.decoder.decode(ActivityJobs.self, from: Data(line.utf8))
+        }
+        for rows in [jsonRows, jsonlRows] {
+            XCTAssertEqual(rows.map { $0.jobs.map(\.name) }, activity.map { $0.jobs.map(\.name) })
+            XCTAssertEqual(rows.map { $0.jobs.map(\.jobNumber) }, activity.map { $0.jobs.map(\.jobNumber) })
+        }
         XCTAssertEqual(try OutputFormatter.render(activity, format: .id), "p-idle\np-active")
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
                                                       onlyRunning: true)
         XCTAssertEqual(running.map(\.pipeline.id), ["p-active"])
-        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["job"])
-        XCTAssertEqual(running.map { $0.tableValues[2] }, ["1 running"])
+        XCTAssertEqual(running.flatMap(\.jobs).map(\.id), ["job", "job-2", "queued"])
+        XCTAssertEqual(running.map { $0.tableValues[2] }, ["2 running, 1 queued"])
     }
 
     func testRecentActivityShowsQueuedJobsAndOrdersByPipelineNumber() async throws {
@@ -313,7 +331,7 @@ final class ClientCoverageTests: XCTestCase {
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(4)) }, [
             ["2", "Waiting", "1 pending approval", "2026-12-09T22:03:00.000Z"],
-            ["1", "Waiting", "1 known pending approval, 1 running notification",
+            ["1", "Waiting", "1+ pending approvals, 1 running notification",
              "2026-12-09T22:09:00.000Z"]
         ])
 

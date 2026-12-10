@@ -85,12 +85,11 @@ extension PipelineActivity: CircleCIRow {
         }
 
         let pendingApprovals = jobs.filter(\.isApprovable).count
-        if pendingApprovals > 0 {
-            let qualifier = approvalWait == .includesUnnamed ? "known " : ""
+        if approvalWait == .includesUnnamed {
+            summary.append(pendingApprovals == 0 ? "awaiting approval" : "\(pendingApprovals)+ pending approvals")
+        } else if pendingApprovals > 0 {
             let label = pendingApprovals == 1 ? "pending approval" : "pending approvals"
-            summary.append("\(pendingApprovals) \(qualifier)\(label)")
-        } else if approvalWait == .includesUnnamed {
-            summary.append("awaiting approval")
+            summary.append("\(pendingApprovals) \(label)")
         }
 
         let completed = Dictionary(grouping: builds.filter(\.isCompletedWork), by: \.status)
