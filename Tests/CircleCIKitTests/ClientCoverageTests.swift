@@ -266,6 +266,93 @@ final class ClientCoverageTests: XCTestCase {
         XCTAssertEqual(PipelineActivity.tableColumns, ["NUMBER", "STATUS", "DETAILS", "LAST ACTIVITY", "BRANCH/TAG", "ID"])
     }
 
+    func testRecentActivityScopesApprovalWaitsToTheirWorkflow() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
+        let stub = StubTransport()
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [
+                    { "id": "p-approvals", "number": 2, "state": "created" },
+                    { "id": "p-notify", "number": 1, "state": "created" }
+                ] }
+                """)
+            .on("/pipeline/p-approvals/workflow", json: """
+                { "items": [
+                    { "id": "old", "name": "old", "status": "on_hold", "created_at": "2026-12-09T20:01:00Z" },
+                    { "id": "new", "name": "new", "status": "on_hold", "created_at": "2026-12-09T22:03:00Z" }
+                ] }
+                """)
+            .on("/workflow/old/job", json: """
+                { "items": [{ "id": "old-gate", "name": "approve-old", "type": "approval", "status": "on_hold",
+                              "started_at": "2026-12-09T20:10:00Z" }] }
+                """)
+            .on("/workflow/new/job", json: """
+                { "items": [{ "id": "new-gate", "name": "approve-new", "type": "approval", "status": "on_hold" }] }
+                """)
+            .on("/pipeline/p-notify/workflow", json: """
+                { "items": [{ "id": "notify", "name": "notify", "status": "on_hold",
+                              "created_at": "2026-12-09T22:09:00Z" }] }
+                """)
+            .on("/workflow/notify/job", json: """
+                { "items": [{ "id": "notify-job", "name": "slack/approval-notification-1", "type": "build",
+                              "status": "running", "job_number": 101 }] }
+                """)
+        let client = makeClient(stub)
+        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
+        XCTAssertEqual(activity.map { Array($0.tableValues.prefix(4)) }, [
+            ["2", "Waiting", "approval: approve-new", "2026-12-09T22:03:00.000Z"],
+            ["1", "Waiting", "awaiting approval, slack/approval-notification-1 #101 (running)", "2026-12-09T22:09:00.000Z"]
+        ])
+
+        let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since, onlyRunning: true)
+        XCTAssertEqual(running.map { Array($0.tableValues.prefix(3)) }, [
+            ["1", "Notifications", "slack/approval-notification-1 #101 (running)"]
+        ])
+    }
+
+    func testRecentActivityUsesOlderBuildOutcomesForStatus() async throws {
+        let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
+        let stub = StubTransport()
+            .on("/project/gh/museapphq/Muse/pipeline", json: """
+                { "items": [
+                    { "id": "p-failed", "number": 2, "state": "created" },
+                    { "id": "p-mixed", "number": 1, "state": "created" }
+                ] }
+                """)
+            .on("/pipeline/p-failed/workflow", json: """
+                { "items": [{ "id": "failed", "name": "failed", "status": "failed",
+                              "stopped_at": "2026-12-09T22:01:00Z" }] }
+                """)
+            .on("/workflow/failed/job", json: """
+                { "items": [
+                    { "id": "a", "name": "build", "type": "build", "status": "failed",
+                      "stopped_at": "2026-12-09T21:59:00Z" },
+                    { "id": "b", "name": "test", "type": "build", "status": "success",
+                      "stopped_at": "2026-12-09T22:01:00Z" }
+                ] }
+                """)
+            .on("/pipeline/p-mixed/workflow", json: """
+                { "items": [
+                    { "id": "older-build", "name": "build", "status": "success", "stopped_at": "2026-12-09T21:59:00Z" },
+                    { "id": "notify", "name": "notify", "status": "success", "stopped_at": "2026-12-09T22:01:00Z" }
+                ] }
+                """)
+            .on("/workflow/older-build/job", json: """
+                { "items": [{ "id": "c", "name": "build", "type": "build", "status": "success",
+                              "stopped_at": "2026-12-09T21:59:00Z" }] }
+                """)
+            .on("/workflow/notify/job", json: """
+                { "items": [{ "id": "d", "name": "slack/approval-notification-1", "type": "build", "status": "success",
+                              "stopped_at": "2026-12-09T22:01:00Z" }] }
+                """)
+        let client = makeClient(stub)
+        let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
+        XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [
+            ["2", "Failed", "1 success"],
+            ["1", "Succeeded", "1 notification"]
+        ])
+        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["b", "d"])
+    }
+
     func testRecentActivityPaginatesPipelinesAndJobsWithinScanCap() async throws {
         let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
         let stub = StubTransport()

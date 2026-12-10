@@ -50,10 +50,11 @@ Running and queued jobs within the scan have no age limit. Use `--running` to
 see only those jobs.
 
 The table shows active job names and numbers, names of pending approval gates,
-and counts of completed jobs. Jobs named `slack/approval-notification-*` are
-counted as notifications. `LAST ACTIVITY` uses the latest job timestamp, with
-workflow and pipeline timestamps as fallbacks. `--format json` includes the
-matching jobs alongside each pipeline and its workflows.
+and counts of recently completed jobs. The status also considers earlier build
+outcomes in the same pipeline. Jobs named `slack/approval-notification-*` are
+counted as notifications. `LAST ACTIVITY` uses the latest matching job timestamp,
+with workflow and pipeline timestamps as fallbacks. `--format json` includes
+the matching jobs alongside each pipeline and its workflows.
 
 ```bash
 # Who am I / my orgs
