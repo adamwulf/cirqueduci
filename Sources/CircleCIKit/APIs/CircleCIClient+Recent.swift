@@ -170,7 +170,7 @@ extension CircleCIClient {
                 let activityAt = [workflow.createdAt, jobs.compactMap(\.activityAt).max()].compactMap { $0 }.max()
                     ?? pipelineActivity
                 if let activityAt, activityAt >= since {
-                    isWaitingForApproval = true
+                    if isCurrent { isWaitingForApproval = true }
                     matchingJobs += approvals
                 }
             }

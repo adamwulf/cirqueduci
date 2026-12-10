@@ -369,7 +369,10 @@ final class ClientCoverageTests: XCTestCase {
         let since = try XCTUnwrap(CircleCIDate.parse("2026-12-09T22:00:00Z"))
         let stub = StubTransport()
             .on("/project/gh/museapphq/Muse/pipeline", json: """
-                { "items": [{ "id": "p-rerun", "number": 1, "state": "created" }] }
+                { "items": [
+                    { "id": "p-rerun", "number": 2, "state": "created" },
+                    { "id": "p-starting-rerun", "number": 1, "state": "created" }
+                ] }
                 """)
             .on("/pipeline/p-rerun/workflow", json: """
                 { "items": [
@@ -378,7 +381,8 @@ final class ClientCoverageTests: XCTestCase {
                     { "id": "successful-attempt", "name": "test", "status": "success", "created_at": "2026-12-09T22:02:00Z",
                       "stopped_at": "2026-12-09T22:03:00Z" },
                     { "id": "failed-attempt", "name": "test", "status": "failed", "created_at": "2026-12-09T21:58:00Z",
-                      "stopped_at": "2026-12-09T22:01:00Z" }
+                      "stopped_at": "2026-12-09T22:01:00Z" },
+                    { "id": "held-attempt", "name": "test", "status": "on_hold", "created_at": "2026-12-09T22:01:30Z" }
                 ] }
                 """)
             .on("/workflow/failed-attempt/job", json: """
@@ -389,9 +393,27 @@ final class ClientCoverageTests: XCTestCase {
                 { "items": [{ "id": "b", "name": "test", "type": "build", "status": "success",
                               "stopped_at": "2026-12-09T22:03:00Z" }] }
                 """)
+            .on("/workflow/held-attempt/job", json: """
+                { "items": [{ "id": "gate", "name": "approve-test", "type": "approval", "status": "on_hold" }] }
+                """)
+            .on("/pipeline/p-starting-rerun/workflow", json: """
+                { "items": [
+                    { "id": "notify", "name": "release", "status": "canceled", "created_at": "2026-12-09T22:04:00Z",
+                      "stopped_at": "2026-12-09T22:06:00Z" },
+                    { "id": "starting", "name": "release", "status": "running", "created_at": "2026-12-09T22:07:00Z" }
+                ] }
+                """)
+            .on("/workflow/notify/job", json: """
+                { "items": [{ "id": "n", "name": "slack/approval-notification-1", "type": "build", "status": "success",
+                              "stopped_at": "2026-12-09T22:05:00Z" }] }
+                """)
+            .on("/workflow/starting/job", json: "{ \"items\": [] }")
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
-        XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [["1", "Succeeded", "1 failed, 1 success"]])
+        XCTAssertEqual(activity.map { Array($0.tableValues.prefix(3)) }, [
+            ["2", "Succeeded", "approval: approve-test, 1 failed, 1 success"],
+            ["1", "-", "1 notification"]
+        ])
         XCTAssertFalse(stub.requests.contains { $0.url.path == "/api/v2/workflow/original/job" })
     }
 

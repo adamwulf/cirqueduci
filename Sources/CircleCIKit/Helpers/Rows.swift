@@ -52,31 +52,31 @@ extension Pipeline: CircleCIRow {
 extension PipelineActivity: CircleCIRow {
     public static var tableColumns: [String] { ["NUMBER", "STATUS", "DETAILS", "LAST ACTIVITY", "BRANCH/TAG", "ID"] }
     public var tableValues: [String] {
-        let notifications = jobs.filter(\.isApprovalNotification)
-        return [
+        [
             pipeline.number.map(String.init) ?? "-",
-            status(hasNotifications: !notifications.isEmpty),
-            details(notifications: notifications),
+            status,
+            details,
             short(activityAt),
             nonEmpty(pipeline.vcs?.branch ?? pipeline.vcs?.tag),
             pipeline.id
         ]
     }
 
-    private func status(hasNotifications: Bool) -> String {
-        let buildJobs = jobsForStatus.filter { !$0.isApprovalNotification && ($0.isRunningOrQueued || $0.isCompletedWork) }
+    private var status: String {
+        let work = jobsForStatus.filter { $0.isRunningOrQueued || $0.isCompletedWork }
+        let buildJobs = work.filter { !$0.isApprovalNotification }
         if buildJobs.contains(where: { $0.status == .running }) { return "Running" }
         if buildJobs.contains(where: { $0.status == .queued }) { return "Queued" }
         if isWaitingForApproval { return "Waiting" }
         if isPending { return "Pending" }
-        if buildJobs.isEmpty && hasNotifications { return "Notifications" }
+        if buildJobs.isEmpty { return work.isEmpty ? "-" : "Notifications" }
         if buildJobs.contains(where: { $0.status.isFailure && $0.status != .canceled }) { return "Failed" }
         if buildJobs.contains(where: { $0.status == .canceled }) { return "Canceled" }
         if buildJobs.contains(where: { $0.status == .success }) { return "Succeeded" }
         return "Finished"
     }
 
-    private func details(notifications: [Job]) -> String {
+    private var details: String {
         let active = jobs.filter(\.isRunningOrQueued).map { job in
             let number = job.jobNumber.map { " #\($0)" } ?? ""
             return "\(job.name)\(number) (\(job.status))"
@@ -85,7 +85,8 @@ extension PipelineActivity: CircleCIRow {
         let completed = Dictionary(grouping: jobs.filter { $0.isCompletedWork && !$0.isApprovalNotification }, by: \.status)
         let counts = completed.sorted { $0.key.rawValue < $1.key.rawValue }
             .map { "\($0.value.count) \($0.key)" }
-        let notificationCounts = Dictionary(grouping: notifications.filter(\.isCompletedWork), by: \.status)
+        let notifications = jobs.filter { $0.isApprovalNotification && $0.isCompletedWork }
+        let notificationCounts = Dictionary(grouping: notifications, by: \.status)
             .sorted { $0.key.rawValue < $1.key.rawValue }
             .map { status, jobs in
                 let label = jobs.count == 1 ? "notification" : "notifications"
