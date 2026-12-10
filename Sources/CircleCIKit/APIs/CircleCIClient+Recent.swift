@@ -5,29 +5,40 @@
 
 import Foundation
 
+enum ApprovalWait {
+    case none
+    case named
+    case includesUnnamed
+}
+
 /// A pipeline, its workflows, and the jobs that qualify for the activity view.
 public struct PipelineActivity: Encodable {
     public let pipeline: Pipeline
     public let workflows: [Workflow]
     public let jobs: [Job]
     let jobsForStatus: [Job]
-    let isWaitingForApproval: Bool
+    let approvalWait: ApprovalWait
 
     private enum CodingKeys: String, CodingKey {
         case pipeline, workflows, jobs
     }
 
     public init(pipeline: Pipeline, workflows: [Workflow], jobs: [Job] = []) {
-        self.init(pipeline: pipeline, workflows: workflows, jobs: jobs, jobsForStatus: jobs,
-                  isWaitingForApproval: jobs.contains(where: \.isApprovable) || workflows.contains { $0.status == .onHold })
+        let approvalWait: ApprovalWait
+        if jobs.contains(where: \.isApprovable) {
+            approvalWait = .named
+        } else {
+            approvalWait = workflows.contains { $0.status == .onHold } ? .includesUnnamed : .none
+        }
+        self.init(pipeline: pipeline, workflows: workflows, jobs: jobs, jobsForStatus: jobs, approvalWait: approvalWait)
     }
 
-    init(pipeline: Pipeline, workflows: [Workflow], jobs: [Job], jobsForStatus: [Job], isWaitingForApproval: Bool) {
+    init(pipeline: Pipeline, workflows: [Workflow], jobs: [Job], jobsForStatus: [Job], approvalWait: ApprovalWait) {
         self.pipeline = pipeline
         self.workflows = workflows
         self.jobs = jobs
         self.jobsForStatus = jobsForStatus
-        self.isWaitingForApproval = isWaitingForApproval
+        self.approvalWait = approvalWait
     }
 
     /// True while at least one job is running or queued.
@@ -144,7 +155,7 @@ extension CircleCIClient {
         var deferredStatusWorkflows: [Workflow] = []
         var matchingJobs: [Job] = []
         var jobsForStatus: [Job] = []
-        var isWaitingForApproval = false
+        var approvalWait = ApprovalWait.none
         for workflow in workflows {
             try Task.checkCancellation()
             let isCurrent = currentWorkflowIDs.contains(workflow.id)
@@ -169,21 +180,26 @@ extension CircleCIClient {
             if !workflow.status.isFinished && (workflow.status == .onHold || !approvals.isEmpty) {
                 let activityAt = [workflow.createdAt, jobs.compactMap(\.activityAt).max()].compactMap { $0 }.max()
                     ?? pipelineActivity
-                if let activityAt, activityAt >= since {
-                    if isCurrent { isWaitingForApproval = true }
-                    matchingJobs += approvals
+                guard let activityAt, activityAt >= since else { continue }
+                matchingJobs += approvals
+                if isCurrent {
+                    if approvals.isEmpty {
+                        approvalWait = .includesUnnamed
+                    } else if approvalWait == .none {
+                        approvalWait = .named
+                    }
                 }
             }
         }
 
         let isRecentlyStarting = !onlyRunning && workflows.isEmpty && pipeline.state.isStarting
             && pipelineActivity.map { $0 >= since } == true
-        guard !matchingJobs.isEmpty || isWaitingForApproval || isRecentlyStarting else { return nil }
+        guard !matchingJobs.isEmpty || approvalWait != .none || isRecentlyStarting else { return nil }
 
         // Completed jobs can still determine the status of a qualifying pipeline
         // when it has no active build or approval wait.
         let hasActiveBuild = jobsForStatus.contains { $0.isRunningOrQueued && !$0.isApprovalNotification }
-        if !isWaitingForApproval && !hasActiveBuild {
+        if approvalWait == .none && !hasActiveBuild {
             for workflow in deferredStatusWorkflows {
                 try Task.checkCancellation()
                 jobsForStatus += try await jobs(workflowId: workflow.id).filter(\.isCompletedWork)
@@ -191,6 +207,6 @@ extension CircleCIClient {
         }
         let orderedJobs = matchingJobs.sorted { $0.isRunningOrQueued && !$1.isRunningOrQueued }
         return PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: orderedJobs,
-                                jobsForStatus: jobsForStatus, isWaitingForApproval: isWaitingForApproval)
+                                jobsForStatus: jobsForStatus, approvalWait: approvalWait)
     }
 }

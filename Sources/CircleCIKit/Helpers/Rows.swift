@@ -67,7 +67,7 @@ extension PipelineActivity: CircleCIRow {
         let buildJobs = work.filter { !$0.isApprovalNotification }
         if buildJobs.contains(where: { $0.status == .running }) { return "Running" }
         if buildJobs.contains(where: { $0.status == .queued }) { return "Queued" }
-        if isWaitingForApproval { return "Waiting" }
+        if approvalWait != .none { return "Waiting" }
         if isPending { return "Pending" }
         if buildJobs.isEmpty { return work.isEmpty ? "-" : "Notifications" }
         if buildJobs.contains(where: { $0.status.isFailure && $0.status != .canceled }) { return "Failed" }
@@ -94,7 +94,7 @@ extension PipelineActivity: CircleCIRow {
                 return "\(jobs.count) \(qualifier)\(label)"
             }
         var summary = active + approvals + counts + notificationCounts
-        if approvals.isEmpty && isWaitingForApproval { summary.insert("awaiting approval", at: 0) }
+        if approvalWait == .includesUnnamed { summary.insert("awaiting approval", at: 0) }
         if isPending { summary.append("waiting for workflows") }
         return summary.isEmpty ? "-" : summary.joined(separator: ", ")
     }

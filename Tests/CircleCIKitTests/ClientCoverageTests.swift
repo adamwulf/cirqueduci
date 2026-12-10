@@ -289,18 +289,24 @@ final class ClientCoverageTests: XCTestCase {
                 { "items": [{ "id": "new-gate", "name": "approve-new", "type": "approval", "status": "on_hold" }] }
                 """)
             .on("/pipeline/p-notify/workflow", json: """
-                { "items": [{ "id": "notify", "name": "notify", "status": "on_hold",
-                              "created_at": "2026-12-09T22:09:00Z" }] }
+                { "items": [
+                    { "id": "notify", "name": "notify", "status": "on_hold", "created_at": "2026-12-09T22:09:00Z" },
+                    { "id": "earlier", "name": "notify", "status": "on_hold", "created_at": "2026-12-09T22:05:00Z" }
+                ] }
                 """)
             .on("/workflow/notify/job", json: """
                 { "items": [{ "id": "notify-job", "name": "slack/approval-notification-1", "type": "build",
                               "status": "running", "job_number": 101 }] }
                 """)
+            .on("/workflow/earlier/job", json: """
+                { "items": [{ "id": "previous-gate", "name": "approve-earlier", "type": "approval", "status": "on_hold" }] }
+                """)
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map { Array($0.tableValues.prefix(4)) }, [
             ["2", "Waiting", "approval: approve-new", "2026-12-09T22:03:00.000Z"],
-            ["1", "Waiting", "awaiting approval, slack/approval-notification-1 #101 (running)", "2026-12-09T22:09:00.000Z"]
+            ["1", "Waiting", "awaiting approval, slack/approval-notification-1 #101 (running), approval: approve-earlier",
+             "2026-12-09T22:09:00.000Z"]
         ])
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since, onlyRunning: true)
