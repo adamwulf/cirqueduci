@@ -17,7 +17,7 @@ struct RecentCommand: ReadOnlyCommand {
     var project: String
 
     // `-h` is reserved for --help, so this option is long-only.
-    @Option(name: .long, help: "How many hours back to include job activity. Active jobs are always included.")
+    @Option(name: .long, help: "Hours of job history to show. Active jobs within the pipeline scan have no age limit.")
     var hours: Double = 24
 
     @Flag(name: .long, help: "Only show running and queued jobs.")

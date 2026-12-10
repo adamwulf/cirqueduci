@@ -67,33 +67,51 @@ extension CircleCIClient {
                                onlyRunning: Bool = false) async throws -> [PipelineActivity] {
         let pipelines = try await pipelines(projectSlug: projectSlug, limit: maxPipelines)
 
-        var activity: [PipelineActivity] = []
-        for pipeline in pipelines {
-            let workflows = try await self.workflows(pipelineId: pipeline.id)
-            var matchingJobs: [Job] = []
-            for workflow in workflows {
-                if workflow.status.isFinished {
-                    if onlyRunning { continue }
-                    if let stoppedAt = workflow.stoppedAt, stoppedAt < since { continue }
+        // Each pipeline task makes one request at a time. Keep only a few in
+        // flight to reduce scan time and limit pressure on the API.
+        let concurrentPipelines = 6
+        var activity = [PipelineActivity?](repeating: nil, count: pipelines.count)
+        try await withThrowingTaskGroup(of: (Int, PipelineActivity?).self) { group in
+            for (index, pipeline) in pipelines.enumerated() {
+                if index >= concurrentPipelines, let (finishedIndex, result) = try await group.next() {
+                    activity[finishedIndex] = result
                 }
-                // An approval can keep a workflow on hold while another job runs.
-                let jobs = try await self.jobs(workflowId: workflow.id)
-                matchingJobs += jobs.filter { job in
-                    if job.isRunningOrQueued { return true }
-                    guard !onlyRunning, job.type != .approval, job.status.isFinished,
-                          job.status != .notRun, let date = job.stoppedAt ?? job.startedAt else {
-                        return false
-                    }
-                    return date >= since
+                group.addTask {
+                    (index, try await self.activity(for: pipeline, since: since, onlyRunning: onlyRunning))
                 }
             }
-            if !matchingJobs.isEmpty {
-                activity.append(PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: matchingJobs))
+            for try await (index, result) in group {
+                activity[index] = result
             }
         }
-        return activity.sorted { lhs, rhs in
+        return activity.compactMap { $0 }.sorted { lhs, rhs in
             if lhs.isActive != rhs.isActive { return lhs.isActive }
             return (lhs.activityAt ?? .distantPast) > (rhs.activityAt ?? .distantPast)
         }
+    }
+
+    private func activity(for pipeline: Pipeline, since: Date, onlyRunning: Bool) async throws -> PipelineActivity? {
+        let workflows = try await workflows(pipelineId: pipeline.id)
+        var matchingJobs: [Job] = []
+        for workflow in workflows {
+            try Task.checkCancellation()
+            if workflow.status.isFinished {
+                if onlyRunning { continue }
+                if let stoppedAt = workflow.stoppedAt, stoppedAt < since { continue }
+            }
+            // An approval can keep a workflow on hold while another job runs.
+            let jobs = try await jobs(workflowId: workflow.id)
+            matchingJobs += jobs.filter { job in
+                if job.isRunningOrQueued { return true }
+                guard !onlyRunning, job.type != .approval, job.status.isFinished,
+                      job.status != .notRun, let date = job.stoppedAt ?? job.startedAt else {
+                    return false
+                }
+                return date >= since
+            }
+        }
+        guard !matchingJobs.isEmpty else { return nil }
+        let orderedJobs = matchingJobs.sorted { $0.isRunningOrQueued && !$1.isRunningOrQueued }
+        return PipelineActivity(pipeline: pipeline, workflows: workflows, jobs: orderedJobs)
     }
 }

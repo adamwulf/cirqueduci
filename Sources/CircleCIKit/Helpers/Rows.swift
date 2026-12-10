@@ -50,14 +50,14 @@ extension Pipeline: CircleCIRow {
 }
 
 extension PipelineActivity: CircleCIRow {
-    public static var tableColumns: [String] { ["NUMBER", "JOB ACTIVITY", "BRANCH/TAG", "ID", "JOBS"] }
+    public static var tableColumns: [String] { ["NUMBER", "JOBS", "JOB ACTIVITY", "BRANCH/TAG", "ID"] }
     public var tableValues: [String] {
         [
             pipeline.number.map(String.init) ?? "-",
+            jobSummary,
             short(activityAt),
             nonEmpty(pipeline.vcs?.branch ?? pipeline.vcs?.tag),
-            pipeline.id,
-            jobSummary
+            pipeline.id
         ]
     }
 

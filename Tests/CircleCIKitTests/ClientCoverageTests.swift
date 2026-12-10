@@ -177,6 +177,8 @@ final class ClientCoverageTests: XCTestCase {
                 """)
             .on("/workflow/queue/job", json: """
                 { "items": [
+                    { "id": "sibling", "name": "prepare", "type": "build", "status": "success",
+                      "stopped_at": "2026-12-09T22:25:00Z" },
                     { "id": "queued", "name": "release", "type": "build", "status": "queued" },
                     { "id": "old", "name": "old", "type": "build", "status": "success",
                       "stopped_at": "2026-12-09T21:59:59Z" },
@@ -194,7 +196,7 @@ final class ClientCoverageTests: XCTestCase {
         let client = makeClient(stub)
         let activity = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since)
         XCTAssertEqual(activity.map(\.pipeline.id), ["p-queued", "p-older", "p-new"])
-        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["queued", "completed-older", "completed-new"])
+        XCTAssertEqual(activity.flatMap(\.jobs).map(\.id), ["queued", "sibling", "completed-older", "completed-new"])
 
         let running = try await client.recentActivity(projectSlug: "gh/museapphq/Muse", since: since,
                                                       onlyRunning: true)
