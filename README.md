@@ -51,11 +51,12 @@ see only those jobs.
 
 `DETAILS` counts matching jobs across workflow attempts by state, including
 running and queued jobs, pending approval gates, and recently completed jobs.
-A `+` marks an incomplete approval count when a workflow reports a hold
-without gate details. Jobs named `slack/approval-notification-*` are counted
-as notifications. `STATUS` uses the latest attempt of each workflow and can
-reflect builds outside the activity window. `LAST ACTIVITY` uses the latest
-matching job timestamp, with workflow and pipeline timestamps as fallbacks.
+A `+` after an approval count means the latest attempt of at least one workflow
+reports a hold within the activity window without listing a gate. Jobs named
+`slack/approval-notification-*` are counted as notifications. `STATUS` uses the
+latest attempt of each workflow and can reflect builds outside the activity
+window. `LAST ACTIVITY` uses the latest matching job timestamp, with workflow
+and pipeline timestamps as fallbacks.
 Use `--format json` or `--format jsonl` for the matching jobs, including names
 and job numbers, alongside each pipeline and its workflows.
 
